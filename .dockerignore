@@ -1,0 +1,7 @@
+.git
+.env
+vendor
+node_modules
+baileys-bot/node_modules
+storage/logs/*.log
+database/*.sqlite
