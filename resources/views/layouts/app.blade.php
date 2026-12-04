@@ -37,10 +37,9 @@
                 <div class="flex items-center gap-2.5 text-xs">
                     <span class="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/10 text-slate-200">
                         <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-                        Auto-Ping Render actif
+                        Service en ligne
                     </span>
                     <a href="{{ route('guide.pdf') }}" class="px-2.5 py-1 rounded bg-tealbrand hover:bg-teal-700 text-white font-medium">Guide PDF</a>
-                    <a href="{{ route('health') }}" target="_blank" class="px-2.5 py-1 rounded bg-white/10 hover:bg-white/20 text-slate-200">/health</a>
                     <form method="POST" action="{{ route('logout') }}" class="inline">
                         @csrf
                         <button type="submit" class="px-2.5 py-1 rounded bg-rose-600/90 hover:bg-rose-600 text-white font-medium">Verrouiller</button>

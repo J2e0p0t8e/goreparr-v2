@@ -27,7 +27,7 @@ class AuthController extends Controller
 
         if ($expected === '') {
             return back()->withErrors([
-                'password' => 'ADMIN_ACCESS_PASSWORD n\'est pas configuré dans .env.',
+                'password' => 'Accès temporairement indisponible : mot de passe administrateur non configuré.',
             ]);
         }
 

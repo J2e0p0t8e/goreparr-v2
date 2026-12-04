@@ -4,13 +4,13 @@
 <div class="space-y-6">
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
-            <h1 class="text-2xl font-bold text-navy">Tour de Contrôle — Stock & Bot WhatsApp</h1>
-            <p class="text-sm text-slate-600">Grand Nokoué (6 Micro-Zones) · Réponses automatiques Baileys + Laravel · Keep-alive Render</p>
+            <h1 class="text-2xl font-bold text-navy">Tour de Contrôle — Stock &amp; WhatsApp</h1>
+            <p class="text-sm text-slate-600">Grand Nokoué (6 Micro-Zones) · Gestion des pièces et réponses automatiques aux clients</p>
         </div>
         <form method="POST" action="{{ route('auto-ping.trigger') }}">
             @csrf
             <button type="submit" class="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-navy hover:bg-slate-800 text-white text-sm font-medium shadow-sm transition">
-                <span>Tester Auto-Ping Render</span>
+                <span>Actualiser l'état du service</span>
             </button>
         </form>
     </div>
@@ -51,13 +51,13 @@
     </div>
 
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <!-- WhatsApp Baileys Pairing & Status -->
+        <!-- WhatsApp Pairing & Status -->
         <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-4">
             <div class="flex items-center justify-between">
-                <h2 class="font-semibold text-navy">Connexion WhatsApp (Baileys)</h2>
+                <h2 class="font-semibold text-navy">Connexion WhatsApp</h2>
                 <span id="wa-badge" class="px-2.5 py-0.5 rounded-full text-xs font-semibold
                     {{ $botStatus->status === 'connected' ? 'bg-emerald-100 text-emerald-800' : ($botStatus->status === 'qr_ready' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-700') }}">
-                    {{ strtoupper($botStatus->status) }}
+                    {{ $botStatus->status === 'connected' ? 'CONNECTÉ' : ($botStatus->status === 'qr_ready' ? 'QR PRÊT' : 'DÉCONNECTÉ') }}
                 </span>
             </div>
 
@@ -67,39 +67,32 @@
             </div>
 
             <div id="wa-connected-info" class="{{ $botStatus->status === 'connected' ? '' : 'hidden' }} rounded-lg bg-emerald-50 border border-emerald-200 p-3 text-sm text-emerald-900">
-                <div class="font-semibold">Bot WhatsApp opérationnel</div>
+                <div class="font-semibold">Compte WhatsApp connecté</div>
                 <div class="text-xs mt-1">Numéro : <span id="wa-phone" class="font-mono">{{ $botStatus->connected_phone ?? '—' }}</span></div>
-                <div class="text-xs">Heartbeat : <span id="wa-heartbeat">{{ $botStatus->last_heartbeat_at?->diffForHumans() ?? '—' }}</span></div>
+                <div class="text-xs">Dernière activité : <span id="wa-heartbeat">{{ $botStatus->last_heartbeat_at?->diffForHumans() ?? '—' }}</span></div>
             </div>
 
             <div id="wa-disconnected-info" class="{{ ($botStatus->status !== 'connected' && !$botStatus->qr_code) ? '' : 'hidden' }} rounded-lg bg-slate-50 border border-slate-200 p-3 text-xs text-slate-600">
-                Démarrez le service Baileys (<code class="bg-slate-200 px-1 rounded">baileys-bot</code>) pour afficher automatiquement le QR Code ici.
+                En attente de génération du QR Code de connexion WhatsApp...
             </div>
 
-            <form method="POST" action="{{ route('whatsapp.disconnect') }}" onsubmit="return confirm('Déconnecter le compte WhatsApp et supprimer tous les fichiers/clés de session ?')">
+            <form method="POST" action="{{ route('whatsapp.disconnect') }}" onsubmit="return confirm('Déconnecter le compte WhatsApp et supprimer la session enregistrée ?')">
                 @csrf
                 <button type="submit" class="w-full px-3 py-2 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-800 text-xs font-semibold transition">
                     Déconnecter le compte &amp; purger la session
                 </button>
             </form>
 
-            <!-- Auto-Ping Telemetry -->
-            <div class="pt-3 border-t border-slate-100 space-y-2">
-                <div class="text-xs font-semibold text-slate-500 uppercase">Télémétrie Auto-Ping Render</div>
+            <!-- Service Availability -->
+            <div class="pt-3 border-t border-slate-100 space-y-1.5">
+                <div class="text-xs font-semibold text-slate-500 uppercase">Disponibilité du service</div>
                 @if($lastPing)
-                    <div class="text-xs space-y-1">
-                        <div class="text-slate-600">Dernière exécution : <span class="font-medium text-slate-900">{{ \Carbon\Carbon::parse($lastPing['ran_at'])->diffForHumans() }}</span></div>
-                        @foreach($lastPing['targets'] as $t)
-                            <div class="flex items-center justify-between bg-slate-50 px-2.5 py-1.5 rounded">
-                                <span class="font-mono truncate max-w-[180px]" title="{{ $t['url'] }}">{{ $t['service'] }}</span>
-                                <span class="{{ $t['ok'] ? 'text-emerald-700' : 'text-rose-700' }} font-semibold">
-                                    {{ $t['ok'] ? "OK {$t['status']} ({$t['latency_ms']}ms)" : 'ÉCHEC' }}
-                                </span>
-                            </div>
-                        @endforeach
+                    <div class="text-xs text-slate-600">
+                        Dernière vérification : <span class="font-medium text-slate-900">{{ \Carbon\Carbon::parse($lastPing['ran_at'])->diffForHumans() }}</span>
+                        — <span class="{{ $lastPing['ok'] ? 'text-emerald-700 font-semibold' : 'text-rose-700 font-semibold' }}">{{ $lastPing['ok'] ? 'Opérationnel' : 'Hors ligne' }}</span>
                     </div>
                 @else
-                    <p class="text-xs text-slate-500">Aucun ping manuel/planifié enregistré depuis le démarrage. Intervalle configuré : {{ config('goreparr.auto_ping.interval_seconds') }}s.</p>
+                    <p class="text-xs text-slate-500">Surveillance continue active.</p>
                 @endif
             </div>
         </div>
@@ -107,8 +100,8 @@
         <!-- Interactive Simulator -->
         <div class="lg:col-span-2 bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-4">
             <div>
-                <h2 class="font-semibold text-navy">Simulateur de Requête Client WhatsApp</h2>
-                <p class="text-xs text-slate-500">Testez le moteur de réponse stock GoRéparr V2 avant même de connecter un téléphone.</p>
+                <h2 class="font-semibold text-navy">Simulateur de Requête Client</h2>
+                <p class="text-xs text-slate-500">Testez directement les réponses sur votre stock sans utiliser de téléphone.</p>
             </div>
 
             <form method="POST" action="{{ route('simulate') }}" class="flex flex-col sm:flex-row gap-2">
@@ -131,10 +124,7 @@
             @if(session('sim_result'))
                 <div class="rounded-xl bg-[#e5ddd5] p-4 border border-slate-200 space-y-2">
                     <div class="flex items-center justify-between text-[11px] text-slate-600">
-                        <span>Simulation WhatsApp</span>
-                        <span class="px-2 py-0.5 rounded-full font-semibold {{ session('sim_result.ai_used') ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-700' }}">
-                            {{ session('sim_result.ai_used') ? 'IA Autonome NVIDIA' : 'Mode Statique (Fallback)' }}
-                        </span>
+                        <span>Simulation client</span>
                     </div>
                     <div class="flex justify-end">
                         <div class="bg-[#dcf8c6] text-slate-900 text-sm px-3.5 py-2 rounded-lg max-w-md shadow-sm">
@@ -146,35 +136,6 @@
                     </div>
                 </div>
             @endif
-        </div>
-    </div>
-
-    <!-- NVIDIA AI Status Card (.env) -->
-    <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
-        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            <div>
-                <div class="flex items-center gap-2.5">
-                    <h2 class="font-semibold text-navy">Cerveau IA Autonome — NVIDIA Nemotron (.env)</h2>
-                    <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold {{ $nvidiaStatus['active'] ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800' }}">
-                        {{ $nvidiaStatus['active'] ? 'IA ACTIVE' : 'MODE STATIQUE' }}
-                    </span>
-                </div>
-                <p class="text-xs text-slate-500 mt-1">
-                    Modèle : <code class="bg-slate-100 px-1.5 py-0.5 rounded font-mono text-slate-800">{{ $nvidiaStatus['model'] }}</code>
-                    · Clé `.env` (`NVIDIA_API_KEY`) :
-                    @if($nvidiaStatus['masked_key'])
-                        <code class="bg-emerald-50 text-emerald-800 px-1.5 py-0.5 rounded font-mono">{{ $nvidiaStatus['masked_key'] }}</code>
-                    @else
-                        <span class="text-amber-700 font-medium">non définie dans .env</span>
-                    @endif
-                </p>
-            </div>
-            <form method="POST" action="{{ route('nvidia.test') }}">
-                @csrf
-                <button type="submit" class="px-4 py-2 rounded-lg bg-navy hover:bg-slate-800 text-white text-xs font-semibold transition">
-                    Tester l'IA NVIDIA
-                </button>
-            </form>
         </div>
     </div>
 
@@ -196,7 +157,6 @@
                         <div class="text-xs text-slate-500 mt-0.5">
                             {{ $inq->matched_count }} produit(s) trouvé(s)
                             {{ $inq->detected_zone ? "· Zone: {$inq->detected_zone}" : '' }}
-                            · <span class="{{ $inq->ai_used ? 'text-emerald-700 font-medium' : 'text-slate-500' }}">{{ $inq->ai_used ? 'IA NVIDIA' : 'Statique' }}</span>
                         </div>
                     </div>
                 @empty
@@ -239,9 +199,9 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <script>
-    let lastQrRendered = @json($botStatus->qr_code);
+    let lastQrCode = @json($botStatus->qr_code);
 
-    function renderQr(qrString) {
+    function drawQrCode(qrString) {
         const container = document.getElementById('wa-qr-container');
         const target = document.getElementById('wa-qrcode');
         if (!qrString) {
@@ -259,8 +219,8 @@
         });
     }
 
-    if (lastQrRendered) {
-        renderQr(lastQrRendered);
+    if (lastQrCode) {
+        drawQrCode(lastQrCode);
     }
 
     setInterval(async () => {
@@ -270,7 +230,7 @@
             const data = await res.json();
 
             const badge = document.getElementById('wa-badge');
-            badge.textContent = (data.status || 'disconnected').toUpperCase();
+            badge.textContent = data.status === 'connected' ? 'CONNECTÉ' : (data.status === 'qr_ready' ? 'QR PRÊT' : 'DÉCONNECTÉ');
             badge.className = 'px-2.5 py-0.5 rounded-full text-xs font-semibold ' + (
                 data.status === 'connected' ? 'bg-emerald-100 text-emerald-800' :
                 data.status === 'qr_ready' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-700'
@@ -284,20 +244,20 @@
                 discBox.classList.add('hidden');
                 document.getElementById('wa-phone').textContent = data.connected_phone || '—';
                 document.getElementById('wa-heartbeat').textContent = data.last_heartbeat_at ? new Date(data.last_heartbeat_at).toLocaleTimeString() : '—';
-                renderQr(null);
-                lastQrRendered = null;
+                drawQrCode(null);
+                lastQrCode = null;
             } else if (data.qr_code) {
                 connBox.classList.add('hidden');
                 discBox.classList.add('hidden');
-                if (data.qr_code !== lastQrRendered) {
-                    lastQrRendered = data.qr_code;
-                    renderQr(data.qr_code);
+                if (data.qr_code !== lastQrCode) {
+                    lastQrCode = data.qr_code;
+                    drawQrCode(data.qr_code);
                 }
             } else {
                 connBox.classList.add('hidden');
                 discBox.classList.remove('hidden');
-                renderQr(null);
-                lastQrRendered = null;
+                drawQrCode(null);
+                lastQrCode = null;
             }
         } catch (e) {}
     }, 2000);

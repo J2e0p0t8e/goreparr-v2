@@ -179,8 +179,11 @@ class StockBotTest extends TestCase
         $this->post('/login', ['password' => 'StrongTestPass!2026'])
             ->assertRedirect('/');
 
-        $this->get('/')->assertOk()->assertSee('Tour de Contrôle')->assertSee('NVIDIA Nemotron');
-        $this->get('/products')->assertOk()->assertSee('CLIM-R410-11KG');
+        $dashboard = $this->get('/')->assertOk()->assertSee('Tour de Contrôle');
+        foreach (['NVIDIA', 'Nemotron', 'Baileys', 'Laravel', 'Render'] as $hiddenWord) {
+            $dashboard->assertDontSee($hiddenWord, false);
+        }
+        $this->get('/products')->assertOk()->assertSee('CLIM-R410-11KG')->assertDontSee('Baileys', false);
         $this->get('/wholesalers')->assertOk()->assertSee('Cotonou Centre');
         $this->get('/inquiries')->assertOk()->assertSee('Journal des Demandes');
         $this->get('/whatsapp/status')->assertOk();

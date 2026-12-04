@@ -22,7 +22,7 @@ use Throwable;
 
 class DashboardController extends Controller
 {
-    public function index(AutoPingService $autoPing, NvidiaAiService $nvidia): View
+    public function index(AutoPingService $autoPing): View
     {
         $totalProducts = Product::where('is_active', true)->count();
         $inStockCount = Product::where('is_active', true)->where('stock_qty', '>', 0)->count();
@@ -43,14 +43,6 @@ class DashboardController extends Controller
         $botStatus = WhatsappBotStatus::current();
         $lastPing = $autoPing->lastResult();
 
-        $nvidiaStatus = [
-            'active' => $nvidia->isActive(),
-            'enabled' => $nvidia->isEnabled(),
-            'model' => $nvidia->getModel(),
-            'masked_key' => $nvidia->maskedApiKey(),
-            'models' => config('goreparr.nvidia.available_models', []),
-        ];
-
         return view('dashboard', compact(
             'totalProducts',
             'inStockCount',
@@ -60,8 +52,7 @@ class DashboardController extends Controller
             'recentInquiries',
             'lowStockProducts',
             'botStatus',
-            'lastPing',
-            'nvidiaStatus'
+            'lastPing'
         ));
     }
 
@@ -115,8 +106,8 @@ class DashboardController extends Controller
     {
         $result = $autoPing->pingAll();
         $msg = $result['ok']
-            ? 'Auto-ping exécuté avec succès.'
-            : 'Auto-ping terminé avec au moins une cible en erreur (vérifiez AUTO_PING_URL).';
+            ? 'Service vérifié et opérationnel.'
+            : 'Vérification terminée avec une alerte de disponibilité.';
 
         return back()->with($result['ok'] ? 'success' : 'warning', $msg);
     }
@@ -126,10 +117,10 @@ class DashboardController extends Controller
         $res = $nvidia->testConnection();
 
         if ($res['ok']) {
-            return back()->with('success', "NVIDIA API connectée ({$res['model']}, {$res['latency_ms']}ms) : « {$res['reply']} »");
+            return back()->with('success', "Assistant opérationnel ({$res['latency_ms']} ms).");
         }
 
-        return back()->with('warning', "Échec test NVIDIA ({$res['model']}) : {$res['error']}");
+        return back()->with('warning', 'Assistant temporairement indisponible.');
     }
 
     public function simulate(Request $request, StockBotService $botService): RedirectResponse
