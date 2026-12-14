@@ -12,6 +12,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
+use Throwable;
 
 class PersonalityController extends Controller
 {
@@ -21,11 +22,16 @@ class PersonalityController extends Controller
         $botConfig = $configService->toBaileysConfig();
         $providersStatus = $aiService->providersStatus();
 
-        $conversations = WhatsappConversationMessage::selectRaw('phone_wa, MAX(mode) as mode, COUNT(*) as message_count, MAX(created_at) as last_message_at')
-            ->groupBy('phone_wa')
-            ->orderByDesc('last_message_at')
-            ->limit(30)
-            ->get();
+        $conversations = collect();
+        try {
+            $conversations = WhatsappConversationMessage::selectRaw('phone_wa, MAX(mode) as mode, COUNT(*) as message_count, MAX(created_at) as last_message_at')
+                ->groupBy('phone_wa')
+                ->orderByDesc('last_message_at')
+                ->limit(30)
+                ->get();
+        } catch (Throwable) {
+            $conversations = collect();
+        }
 
         $liveGroups = collect($configService->fetchBaileysGroups());
 

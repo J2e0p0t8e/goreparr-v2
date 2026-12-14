@@ -34,8 +34,9 @@ RUN cd baileys-bot && npm install --omit=dev
 # Copy application source
 COPY . .
 
-# Permissions & Nginx template
-RUN mkdir -p storage/framework/cache storage/framework/sessions storage/framework/views storage/logs bootstrap/cache /etc/nginx/templates \
+# Permissions, PHP upload limits & Nginx template
+RUN printf "upload_max_filesize=25M\npost_max_size=32M\nmemory_limit=256M\n" > /usr/local/etc/php/conf.d/uploads.ini \
+    && mkdir -p storage/framework/cache storage/framework/sessions storage/framework/views storage/logs bootstrap/cache /etc/nginx/templates \
     && chmod -R 775 storage bootstrap/cache \
     && sed -i 's/\r$//' docker/start.sh \
     && chmod +x docker/start.sh \

@@ -154,7 +154,7 @@ class WhatsappWebhookController extends Controller
     public function batchGetAuthState(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'keys' => ['required', 'array', 'max:500'],
+            'keys' => ['required', 'array', 'max:2000'],
             'keys.*' => ['required', 'string', 'max:191'],
         ]);
 

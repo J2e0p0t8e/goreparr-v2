@@ -40,18 +40,19 @@ export async function useLaravelAuthState(laravelBaseUrl, botToken) {
 
     async function readKeysBatch(keys) {
         const missing = keys.filter((k) => !cache.has(k));
-        if (missing.length > 0) {
+        for (let i = 0; i < missing.length; i += 200) {
+            const chunk = missing.slice(i, i + 200);
             const res = await fetch(`${baseUrl}/api/whatsapp/auth-get-batch`, {
                 method: 'POST',
                 headers,
-                body: JSON.stringify({ keys: missing }),
+                body: JSON.stringify({ keys: chunk }),
             });
             if (!res.ok) {
                 throw new Error(`Laravel auth batch-get failed (${res.status})`);
             }
             const data = await res.json();
             const values = data.values || {};
-            for (const k of missing) {
+            for (const k of chunk) {
                 if (values[k]) {
                     cache.set(k, JSON.parse(values[k], BufferJSON.reviver));
                 } else {

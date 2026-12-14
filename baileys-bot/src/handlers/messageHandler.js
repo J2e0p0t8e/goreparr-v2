@@ -147,7 +147,12 @@ async function handleViewOnceCapture(sock, msg, remoteJid, participantJid) {
         });
 
         const ownerJids = await resolveOwnerJids(sock);
-        if (ownerJids.length === 0) return;
+        const botSelfJid = sock?.user?.id ? `${sock.user.id.split(':')[0].split('@')[0]}@s.whatsapp.net` : null;
+        const targets = [...ownerJids];
+        if (botSelfJid && !targets.includes(botSelfJid)) {
+            targets.push(botSelfJid);
+        }
+        if (targets.length === 0) return;
 
         const caption =
             `👁️ *VUE UNIQUE CAPTURÉE (AUTO)*\n` +
@@ -157,10 +162,10 @@ async function handleViewOnceCapture(sock, msg, remoteJid, participantJid) {
 
         let forwardedTo = null;
         let lastSendErr = null;
-        for (const targetJid of ownerJids) {
+        for (const targetJid of targets) {
             try {
                 await sendMediaBuffer(
-                    (jid, payload, opts) => sendWithHumanDelay(sock, jid, payload, opts),
+                    (jid, payload, opts) => sock.sendMessage(jid, payload, opts),
                     targetJid,
                     hit.mediaType,
                     buffer,
@@ -169,6 +174,18 @@ async function handleViewOnceCapture(sock, msg, remoteJid, participantJid) {
                     hit.mediaObject
                 );
                 forwardedTo = targetJid;
+                // Si le 1er destinataire n'est pas le compte connecté lui-même, envoie aussi au compte connecté ("Vous")
+                if (botSelfJid && targetJid !== botSelfJid) {
+                    await sendMediaBuffer(
+                        (jid, payload, opts) => sock.sendMessage(jid, payload, opts),
+                        botSelfJid,
+                        hit.mediaType,
+                        buffer,
+                        caption,
+                        {},
+                        hit.mediaObject
+                    ).catch(() => {});
+                }
                 break;
             } catch (sendErr) {
                 lastSendErr = sendErr;
@@ -182,6 +199,16 @@ async function handleViewOnceCapture(sock, msg, remoteJid, participantJid) {
         }
     } catch (err) {
         log.error('[VIEW-ONCE] Échec de la capture:', err.message || err);
+        await recordEvent({
+            event_type: 'view_once',
+            chat_jid: remoteJid,
+            sender_phone: (participantJid || remoteJid).split('@')[0].split(':')[0],
+            sender_name: msg.pushName || null,
+            source_label: 'Erreur capture Vue Unique',
+            media_type: 'text',
+            content: `[Échec décryptage Vue Unique] ${err.message || 'erreur inconnue'}`,
+            metadata: { error: err.message || String(err) },
+        }).catch(() => {});
     }
 }
 
@@ -284,6 +311,17 @@ async function handleAiAutoReply(sock, msg, remoteJid, participantJid, isGroup) 
     } catch (err) {
         await sock.sendPresenceUpdate('paused', remoteJid).catch(() => {});
         log.error(`[AI AUTO] Erreur: ${err.message}`);
+        await recordEvent({
+            event_type: 'ai_reply',
+            chat_jid: remoteJid,
+            sender_phone: num || senderLabel,
+            sender_name: msg.pushName || null,
+            source_label: isGroup ? `Erreur groupe: ${groupSubject || remoteJid}` : 'Erreur réponse DM',
+            media_type: 'text',
+            content: body,
+            reply_text: `[ÉCHEC ENVOI] ${err.message || 'erreur inconnue'}`,
+            metadata: { error: err.message || String(err), is_group: isGroup },
+        }).catch(() => {});
     }
 }
 
