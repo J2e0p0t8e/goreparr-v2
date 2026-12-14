@@ -47,7 +47,7 @@
                     </div>
                 </div>
             @empty
-                <p class="aide" style="margin: 0;">Connecte WhatsApp (QR) pour lister automatiquement tes groupes, ou ajoute un JID <code class="mono">@g.us</code> ci-dessous.</p>
+                <p class="aide" style="margin: 0;">Connecte WhatsApp (QR) pour lister automatiquement tes groupes, ou ajoute un JID <code class="mono">&#64;g.us</code> ci-dessous.</p>
             @endforelse
 
             <form method="POST" action="{{ route('personalities.authorize-target') }}" class="ligne">
@@ -208,7 +208,7 @@
                     @if($p->is_default)
                         <span class="pastille pastille-ok">Par défaut</span>
                     @endif
-                    <span class="aide" style="margin: 0;">{{ count($p->examples ?? []) }} exemples</span>
+                    <span class="aide" style="margin: 0;">{{ is_array($p->examples) ? count($p->examples) : 0 }} exemples</span>
                 </div>
                 @if($p->slug !== 'default' && !$p->is_default)
                     <form method="POST" action="{{ route('personalities.destroy', $p) }}" onsubmit="return confirm('Supprimer ce modèle ?')">
@@ -249,9 +249,9 @@
 
                 <details class="groupe">
                     <summary style="cursor: pointer; font-weight: 700; font-size: 0.875rem;">
-                        Exemples JSON ({{ count($p->examples ?? []) }} paires)
+                        Exemples JSON ({{ is_array($p->examples) ? count($p->examples) : 0 }} paires)
                     </summary>
-                    <textarea name="examples_json" rows="7" class="mono">{{ json_encode($p->examples ?? [], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE) }}</textarea>
+                    <textarea name="examples_json" rows="7" class="mono">{{ json_encode(is_array($p->examples) ? $p->examples : [], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE) }}</textarea>
                 </details>
 
                 <div style="display: flex; justify-content: flex-end;">

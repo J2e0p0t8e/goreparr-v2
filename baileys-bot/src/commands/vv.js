@@ -1,8 +1,8 @@
-import { config, getOwnerJid } from '../config.js';
+import { config, resolveOwnerJids } from '../config.js';
 import { log } from '../utils/logger.js';
 import { isOwner } from '../services/authService.js';
 import { globalCache } from '../utils/cache.js';
-import { findViewOnce, mediaKeyOf, downloadViewOnce, sendMediaBuffer } from '../utils/viewonce.js';
+import { findViewOnce, mediaKeyOf, downloadViewOnce, sendMediaBuffer, unwrapMessageContent } from '../utils/viewonce.js';
 import { pushConfigToLaravel, recordEvent } from '../laravelClient.js';
 
 export default {
@@ -28,7 +28,11 @@ export default {
             }, { quoted: msg });
         }
 
-        const contextInfo = msg.message?.extendedTextMessage?.contextInfo;
+        const unwrapped = unwrapMessageContent(msg.message);
+        const contextInfo = unwrapped?.extendedTextMessage?.contextInfo
+            || unwrapped?.imageMessage?.contextInfo
+            || unwrapped?.videoMessage?.contextInfo
+            || msg.message?.extendedTextMessage?.contextInfo;
         const quoted = contextInfo?.quotedMessage;
 
         if (!quoted) {
@@ -70,7 +74,7 @@ export default {
         try {
             await sock.sendMessage(remoteJid, { react: { text: '⏳', key: msg.key } });
 
-            const buffer = await downloadViewOnce(sock, fakeMsg, hit.mediaParent);
+            const buffer = await downloadViewOnce(sock, fakeMsg, hit.mediaParent, hit.mediaType);
             const originalCaption = hit.mediaParent[hit.mediaType]?.caption
                 ? String(hit.mediaParent[hit.mediaType].caption)
                 : '';
@@ -79,9 +83,20 @@ export default {
                 : '👁️ *VUE UNIQUE DÉCODÉE*';
 
             if (isVv2) {
-                const ownerJid = getOwnerJid();
-                if (!ownerJid) throw new Error('Numéro propriétaire non configuré.');
-                await sendMediaBuffer((jid, payload) => sock.sendMessage(jid, payload), ownerJid, hit.mediaType, buffer, caption);
+                const ownerJids = await resolveOwnerJids(sock);
+                if (!ownerJids.length) throw new Error('Numéro propriétaire non configuré.');
+                let sentOk = false;
+                let lastErr = null;
+                for (const target of ownerJids) {
+                    try {
+                        await sendMediaBuffer((jid, payload) => sock.sendMessage(jid, payload), target, hit.mediaType, buffer, caption, {}, hit.mediaObject);
+                        sentOk = true;
+                        break;
+                    } catch (err) {
+                        lastErr = err;
+                    }
+                }
+                if (!sentOk) throw (lastErr || new Error('Envoi privé impossible.'));
             } else {
                 await sendMediaBuffer(
                     (jid, payload, opts) => sock.sendMessage(jid, payload, opts),
@@ -89,7 +104,8 @@ export default {
                     hit.mediaType,
                     buffer,
                     caption,
-                    { quoted: msg }
+                    { quoted: msg },
+                    hit.mediaObject
                 );
             }
 

@@ -37,28 +37,39 @@ class PersonalityController extends Controller
             ? WhatsappChatMessage::whereIn('id', $latestIds)->orderByDesc('id')->get()
             : collect();
 
-        $knownGroups = $liveGroups->mapWithKeys(fn (array $g) => [
-            $g['jid'] => ['jid' => $g['jid'], 'label' => $g['subject'] ?: $g['jid']],
-        ]);
+        $knownGroups = $liveGroups
+            ->filter(fn ($g) => is_array($g) && !empty($g['jid']))
+            ->mapWithKeys(fn (array $g) => [
+                (string) $g['jid'] => [
+                    'jid' => (string) $g['jid'],
+                    'label' => trim((string) ($g['subject'] ?? '')) ?: (string) $g['jid'],
+                ],
+            ]);
         foreach ($chatRows->where('is_group', true) as $row) {
             if (!isset($knownGroups[$row->chat_jid])) {
                 $knownGroups[$row->chat_jid] = ['jid' => $row->chat_jid, 'label' => $row->displayLabel()];
             }
         }
-        foreach ($botConfig['aiAllowedGroups'] ?? [] as $gid) {
-            if (!isset($knownGroups[$gid])) {
+        foreach ((array) ($botConfig['aiAllowedGroups'] ?? []) as $gid) {
+            $gid = trim((string) $gid);
+            if ($gid !== '' && !isset($knownGroups[$gid])) {
                 $knownGroups[$gid] = ['jid' => $gid, 'label' => $gid];
             }
         }
 
-        $knownContacts = $chatRows->where('is_group', false)
-            ->mapWithKeys(fn (WhatsappChatMessage $row) => [
-                $configService->normalizePhone($row->chat_jid) => [
-                    'jid' => $row->chat_jid,
-                    'phone' => $configService->normalizePhone($row->chat_jid),
-                    'label' => $row->displayLabel(),
-                ],
-            ])
+        $knownContacts = $chatRows
+            ->filter(fn (WhatsappChatMessage $row) => !$row->is_group)
+            ->mapWithKeys(function (WhatsappChatMessage $row) use ($configService) {
+                $phone = $configService->normalizePhone((string) $row->chat_jid);
+
+                return [
+                    $phone => [
+                        'jid' => $row->chat_jid,
+                        'phone' => $phone,
+                        'label' => $row->displayLabel(),
+                    ],
+                ];
+            })
             ->filter(fn (array $c) => $c['phone'] !== '');
 
         return view('personalities.index', compact(

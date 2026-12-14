@@ -35,10 +35,19 @@ class BotAiService
         $provider ??= $this->activeProvider();
         $customModel = trim($this->configService->getString('ai_model', (string) config('bot.ai.default_model', '')));
         if ($customModel !== '' && $provider === $this->activeProvider()) {
-            return $customModel;
+            return $this->sanitizeDeprecatedModel($customModel);
         }
 
-        return (string) config("bot.ai.providers.{$provider}.model", 'nvidia/nemotron-3.5-bolt-e4b');
+        $model = (string) config("bot.ai.providers.{$provider}.model", 'nvidia/nemotron-3.5-lightning-30b-a3b');
+
+        return $this->sanitizeDeprecatedModel($model);
+    }
+
+    private function sanitizeDeprecatedModel(string $model): string
+    {
+        return $model === 'nvidia/nemotron-3.5-bolt-e4b'
+            ? 'nvidia/nemotron-3.5-lightning-30b-a3b'
+            : $model;
     }
 
     /**
@@ -199,7 +208,7 @@ class BotAiService
                 . "- Chaque message d'utilisateur est préfixé par son prénom/numéro.\n"
                 . "- Sois très court (1 à 2 phrases max), naturel et pertinent.\n"
                 . ($isMentioned
-                    ? "- On s'adresse directement à toi ou on te cite : réponds naturellement.\n"
+                    ? "- Quelqu'un vient de te taguer ou de répondre à ton message : réponds naturellement à sa phrase (1 à 2 phrases), sans renvoyer `[NO_REPLY]`, et ne réponds pas uniquement « PDG » sauf si on demande explicitement qui tu es.\n"
                     : "- Si le message est juste du bruit ('ok', 'mdr', emoji) ou une discussion privée entre deux personnes qui ne te concerne pas du tout, réponds UNIQUEMENT par `[NO_REPLY]`.\n")
                 . $recentBlock;
         }
@@ -229,7 +238,7 @@ class BotAiService
         }
 
         $reply = (string) $result['reply'];
-        if ($isGroup && str_contains(strtoupper($reply), '[NO_REPLY]')) {
+        if ($isGroup && !$isMentioned && str_contains(strtoupper($reply), '[NO_REPLY]')) {
             return [
                 'ok' => true,
                 'reply' => null,
@@ -428,7 +437,7 @@ class BotAiService
                     'max_tokens' => $maxTokens,
                 ];
 
-                if ($providerKey === 'nvidia' && str_contains($model, 'nemotron-3.5-lightning')) {
+                if ($providerKey === 'nvidia' && str_contains($model, 'nemotron-3.5')) {
                     $body['chat_template_kwargs'] = ['enable_thinking' => false];
                 }
 

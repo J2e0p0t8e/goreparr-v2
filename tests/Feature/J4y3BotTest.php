@@ -616,4 +616,67 @@ class J4y3BotTest extends TestCase
         $this->assertDatabaseCount('whatsapp_auth_states', 0);
         $this->assertDatabaseHas('whatsapp_bot_statuses', ['status' => 'disconnected']);
     }
+
+    public function test_personalities_page_and_deprecated_nvidia_model_sanitization(): void
+    {
+        $this->post('/work/login', ['password' => 'StrongTestPass!2026'])->assertRedirect('/work');
+
+        \App\Models\BotSetting::setValue('ai_model', 'nvidia/nemotron-3.5-bolt-e4b');
+        \App\Models\WhatsappConversationMessage::create([
+            'phone_wa' => '120363000000111@g.us',
+            'mode' => 'default',
+            'role' => 'user',
+            'content' => 'Salut',
+        ]);
+        \App\Models\WhatsappChatMessage::create([
+            'chat_jid' => '22997000012@s.whatsapp.net',
+            'sender_phone' => '22997000012',
+            'sender_name' => 'Afi',
+            'direction' => 'in',
+            'message_type' => 'text',
+            'body' => 'Cc',
+        ]);
+
+        Http::fake([
+            '127.0.0.1:3001/chats' => Http::response([
+                'ok' => true,
+                'groups' => [
+                    ['jid' => '120363000000333@g.us', 'subject' => 'Dev Cotonou'],
+                    ['jid' => '120363000000444@g.us'],
+                    'invalid-entry',
+                ],
+            ], 200),
+            'integrate.api.nvidia.com/v1/chat/completions' => Http::response([
+                'choices' => [['message' => ['content' => 'Tranquille et toi ?']]],
+            ], 200),
+        ]);
+
+        $this->get('/work/personalities')
+            ->assertOk()
+            ->assertSee('Dev Cotonou')
+            ->assertSee('120363000000444@g.us')
+            ->assertSee('Afi');
+
+        $ai = app(\App\Services\BotAiService::class);
+        $this->assertSame('nvidia/nemotron-3.5-lightning-30b-a3b', $ai->activeModel());
+
+        $this->withHeader('X-Bot-Token', 'test-secret')
+            ->postJson('/api/bot/config', [
+                'ai_auto_reply' => true,
+                'ai_allowed_groups' => ['120363000000333@g.us'],
+            ])->assertOk();
+
+        $this->withHeader('X-Bot-Token', 'test-secret')
+            ->postJson('/api/whatsapp/incoming', [
+                'from' => '22997000012',
+                'message' => '@J4y3-Bot ca dit quoi ?',
+                'is_group' => true,
+                'group_jid' => '120363000000333@g.us',
+                'group_subject' => 'Dev Cotonou',
+                'is_mentioned' => true,
+            ])->assertOk()
+            ->assertJsonPath('handled', true)
+            ->assertJsonPath('model', 'nvidia/nemotron-3.5-lightning-30b-a3b')
+            ->assertJsonPath('reply', 'Tranquille et toi ?');
+    }
 }

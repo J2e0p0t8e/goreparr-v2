@@ -193,6 +193,7 @@ async function startWhatsApp() {
             scheduler.startScheduler(sock, {
                 getStatusJidList: () => Array.from(knownContacts),
             });
+            syncConfigFromLaravel().catch(() => {});
         }
 
         if (connection === 'close') {
@@ -286,6 +287,8 @@ app.post('/sync-config', (req, res) => {
     return res.json({ ok: true });
 });
 
+let groupsCache = { at: 0, list: [] };
+
 app.get('/chats', async (req, res) => {
     const token = req.header('X-Bot-Token');
     if (envConfig.BOT_API_TOKEN && token !== envConfig.BOT_API_TOKEN) {
@@ -294,15 +297,24 @@ app.get('/chats', async (req, res) => {
     if (!sock || currentStatus !== 'connected') {
         return res.json({ ok: true, groups: [] });
     }
+    if (groupsCache.list.length > 0 && Date.now() - groupsCache.at < 60_000) {
+        return res.json({ ok: true, groups: groupsCache.list });
+    }
     try {
-        const all = await sock.groupFetchAllParticipating();
-        const groups = Object.values(all || {}).map((g) => ({
-            jid: g.id,
-            subject: g.subject || g.id,
-        }));
+        const all = await Promise.race([
+            sock.groupFetchAllParticipating(),
+            new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 2500)),
+        ]);
+        const groups = Object.values(all || {})
+            .filter((g) => g && g.id)
+            .map((g) => ({
+                jid: String(g.id),
+                subject: String(g.subject || g.id),
+            }));
+        groupsCache = { at: Date.now(), list: groups };
         return res.json({ ok: true, groups });
     } catch {
-        return res.json({ ok: true, groups: [] });
+        return res.json({ ok: true, groups: groupsCache.list });
     }
 });
 

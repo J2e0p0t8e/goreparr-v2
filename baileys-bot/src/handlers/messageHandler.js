@@ -1,13 +1,13 @@
 import { downloadMediaMessage } from '@whiskeysockets/baileys';
 import pino from 'pino';
-import { config, getOwnerJid } from '../config.js';
+import { config, resolveOwnerJids } from '../config.js';
 import { log } from '../utils/logger.js';
 import { checkAndProcessAntiSpam } from '../services/antiSpam.js';
 import { isGroupOpened } from '../services/groupMode.js';
 import { isUserAuthorized, isOwner, normalizeId } from '../services/authService.js';
 import { getGroupMetadata, isGroupAdmin } from '../utils/group.js';
 import { globalCache } from '../utils/cache.js';
-import { findViewOnce, mediaKeyOf, downloadViewOnce, sendMediaBuffer } from '../utils/viewonce.js';
+import { findViewOnce, mediaKeyOf, downloadViewOnce, sendMediaBuffer, unwrapMessageContent } from '../utils/viewonce.js';
 import { sendWithHumanDelay, sleep } from '../utils/stealth.js';
 import { rememberSentMessage } from '../utils/messageStore.js';
 import { handleIncomingDmAi, recordEvent, recordChatMessage } from '../laravelClient.js';
@@ -46,8 +46,19 @@ function guessMediaMeta(mediaType, mediaParent) {
     return { shortType: 'document', mime: inner.mimetype || 'application/octet-stream' };
 }
 
+function getMessageContextInfo(message) {
+    const inner = unwrapMessageContent(message);
+    if (!inner || typeof inner !== 'object') return null;
+    for (const val of Object.values(inner)) {
+        if (val && typeof val === 'object' && val.contextInfo) {
+            return val.contextInfo;
+        }
+    }
+    return inner.contextInfo || null;
+}
+
 function isBotMentionedOrReplied(sock, msg, body) {
-    const contextInfo = msg.message?.extendedTextMessage?.contextInfo;
+    const contextInfo = getMessageContextInfo(msg.message);
     const botPn = normalizeId(sock?.user?.id);
     const botLid = normalizeId(sock?.user?.lid);
 
@@ -61,6 +72,9 @@ function isBotMentionedOrReplied(sock, msg, body) {
         const mj = normalizeId(jid);
         if (mj && (mj === botPn || mj === botLid)) return true;
     }
+
+    if (botPn && body.includes(`@${botPn}`)) return true;
+    if (botLid && body.includes(`@${botLid}`)) return true;
 
     const lower = body.toLowerCase();
     return lower.includes('pdg') || lower.includes((config.botName || 'j4y3').toLowerCase());
@@ -82,8 +96,6 @@ async function handleViewOnceCapture(sock, msg, remoteJid, participantJid) {
         globalCache.add(dedupKey);
     }
 
-    const ownerJid = getOwnerJid();
-
     try {
         const senderJid = participantJid || remoteJid;
         const senderNumber = await resolveSenderNumber(sock, senderJid, msg);
@@ -91,7 +103,7 @@ async function handleViewOnceCapture(sock, msg, remoteJid, participantJid) {
 
         log.info(`[VIEW-ONCE] 👁️ Vue unique reçue de +${senderNumber} (${isGroupChat ? 'Groupe' : 'Privé'}).`);
 
-        const buffer = await downloadViewOnce(sock, msg, hit.mediaParent);
+        const buffer = await downloadViewOnce(sock, msg, hit.mediaParent, hit.mediaType);
         const originalCaption = hit.mediaParent?.[hit.mediaType]?.caption
             ? String(hit.mediaParent[hit.mediaType].caption)
             : '';
@@ -134,7 +146,8 @@ async function handleViewOnceCapture(sock, msg, remoteJid, participantJid) {
             wa_message_id: msg.key?.id ? `vo:${msg.key.id}` : null,
         });
 
-        if (!ownerJid) return;
+        const ownerJids = await resolveOwnerJids(sock);
+        if (ownerJids.length === 0) return;
 
         const caption =
             `👁️ *VUE UNIQUE CAPTURÉE (AUTO)*\n` +
@@ -142,15 +155,31 @@ async function handleViewOnceCapture(sock, msg, remoteJid, participantJid) {
             `📍 *Provenance :* ${sourceLabel}` +
             (originalCaption ? `\n📝 *Légende :* ${originalCaption}` : '');
 
-        await sendMediaBuffer(
-            (jid, payload, opts) => sendWithHumanDelay(sock, jid, payload, opts),
-            ownerJid,
-            hit.mediaType,
-            buffer,
-            caption
-        );
+        let forwardedTo = null;
+        let lastSendErr = null;
+        for (const targetJid of ownerJids) {
+            try {
+                await sendMediaBuffer(
+                    (jid, payload, opts) => sendWithHumanDelay(sock, jid, payload, opts),
+                    targetJid,
+                    hit.mediaType,
+                    buffer,
+                    caption,
+                    {},
+                    hit.mediaObject
+                );
+                forwardedTo = targetJid;
+                break;
+            } catch (sendErr) {
+                lastSendErr = sendErr;
+            }
+        }
 
-        log.success(`[VIEW-ONCE] ✅ Vue unique (+${senderNumber}) transmise à l'Owner.`);
+        if (forwardedTo) {
+            log.success(`[VIEW-ONCE] ✅ Vue unique (+${senderNumber}) transmise vers ${forwardedTo}.`);
+        } else if (lastSendErr) {
+            log.warn(`[VIEW-ONCE] Capturée en base mais échec transfert WhatsApp: ${lastSendErr.message || lastSendErr}`);
+        }
     } catch (err) {
         log.error('[VIEW-ONCE] Échec de la capture:', err.message || err);
     }
@@ -195,12 +224,7 @@ async function handleAiAutoReply(sock, msg, remoteJid, participantJid, isGroup) 
     }
 
     try {
-        // Natural human reading pause before typing
-        await sleep(600 + Math.floor(Math.random() * 900));
-        await sock.readMessages([msg.key]);
-        await sock.presenceSubscribe(remoteJid);
-        await sock.sendPresenceUpdate('composing', remoteJid);
-
+        // Génère d'abord la réponse IA AVANT d'afficher "en train d'écrire..."
         const res = await handleIncomingDmAi({
             from: num || senderLabel,
             message: body,
@@ -213,59 +237,77 @@ async function handleAiAutoReply(sock, msg, remoteJid, participantJid, isGroup) 
         });
 
         if (!res?.handled || res?.skipped || !res?.reply) {
-            await sock.sendPresenceUpdate('paused', remoteJid).catch(() => {});
+            if (res?.error) {
+                log.warn(`[AI AUTO] Réponse ignorée (${remoteJid}): ${res.error}`);
+            }
             return;
         }
 
-        const delay = Number(res.typing_delay_ms || 2500);
-        setTimeout(async () => {
-            try {
-                await sock.sendPresenceUpdate('paused', remoteJid);
-                const sent = await sock.sendMessage(remoteJid, { text: res.reply }, { quoted: msg });
-                if (sent?.key) {
-                    rememberSentMessage(sent.key);
-                }
-                await recordChatMessage({
-                    chat_jid: remoteJid,
-                    chat_name: isGroup ? groupSubject : (msg.pushName || null),
-                    sender_name: config.botName || 'Bot IA',
-                    is_group: isGroup,
-                    direction: 'out',
-                    message_type: 'text',
-                    body: res.reply,
-                    wa_message_id: sent?.key?.id || null,
-                });
-                if (isGroup) {
-                    lastGroupReplyAt.set(remoteJid, Date.now());
-                    pushGroupContext(remoteJid, config.botName || 'Moi', res.reply);
-                }
-            } catch (err) {
-                log.error(`[AI AUTO] Envoi réponse: ${err.message}`);
-            }
-        }, delay);
+        // Simulation humaine uniquement quand le message est prêt à partir
+        await sleep(300 + Math.floor(Math.random() * 500));
+        await sock.readMessages([msg.key]).catch(() => {});
+        await sock.presenceSubscribe(remoteJid).catch(() => {});
+        await sock.sendPresenceUpdate('composing', remoteJid).catch(() => {});
+
+        const delay = Math.min(Math.max(Number(res.typing_delay_ms || 1800), 900), 4500);
+        await sleep(delay);
+        await sock.sendPresenceUpdate('paused', remoteJid).catch(() => {});
+
+        let sent = null;
+        try {
+            sent = await sock.sendMessage(remoteJid, { text: res.reply }, { quoted: msg });
+        } catch (quoteErr) {
+            log.warn(`[AI AUTO] Envoi avec citation échoué (${quoteErr.message}), nouvel envoi direct...`);
+            sent = await sock.sendMessage(remoteJid, { text: res.reply });
+        }
+
+        if (sent?.key) {
+            rememberSentMessage(sent.key);
+        }
+
+        await recordChatMessage({
+            chat_jid: remoteJid,
+            chat_name: isGroup ? groupSubject : (msg.pushName || null),
+            sender_name: config.botName || 'Bot IA',
+            is_group: isGroup,
+            direction: 'out',
+            message_type: 'text',
+            body: res.reply,
+            wa_message_id: sent?.key?.id || null,
+        });
+
+        if (isGroup) {
+            lastGroupReplyAt.set(remoteJid, Date.now());
+            pushGroupContext(remoteJid, config.botName || 'Moi', res.reply);
+        }
+        log.success(`[AI AUTO] ✅ Réponse envoyée dans ${remoteJid}.`);
     } catch (err) {
+        await sock.sendPresenceUpdate('paused', remoteJid).catch(() => {});
         log.error(`[AI AUTO] Erreur: ${err.message}`);
     }
 }
 
 function extractBody(message) {
+    const inner = unwrapMessageContent(message);
     return (
-        message?.conversation ||
-        message?.extendedTextMessage?.text ||
-        message?.imageMessage?.caption ||
-        message?.videoMessage?.caption ||
+        inner?.conversation ||
+        inner?.extendedTextMessage?.text ||
+        inner?.imageMessage?.caption ||
+        inner?.videoMessage?.caption ||
+        inner?.documentMessage?.caption ||
         ''
     );
 }
 
 function extractRegularMedia(message) {
-    if (!message || typeof message !== 'object') return null;
-    if (message.imageMessage) return { type: 'image', mime: message.imageMessage.mimetype || 'image/jpeg', caption: message.imageMessage.caption || '' };
-    if (message.videoMessage) return { type: 'video', mime: message.videoMessage.mimetype || 'video/mp4', caption: message.videoMessage.caption || '' };
-    if (message.ptvMessage) return { type: 'video', mime: message.ptvMessage.mimetype || 'video/mp4', caption: '' };
-    if (message.audioMessage) return { type: 'audio', mime: message.audioMessage.mimetype || 'audio/ogg', caption: '' };
-    if (message.stickerMessage) return { type: 'sticker', mime: message.stickerMessage.mimetype || 'image/webp', caption: '' };
-    if (message.documentMessage) return { type: 'document', mime: message.documentMessage.mimetype || 'application/octet-stream', caption: message.documentMessage.fileName || '' };
+    const inner = unwrapMessageContent(message);
+    if (!inner || typeof inner !== 'object') return null;
+    if (inner.imageMessage) return { type: 'image', mime: inner.imageMessage.mimetype || 'image/jpeg', caption: inner.imageMessage.caption || '' };
+    if (inner.videoMessage) return { type: 'video', mime: inner.videoMessage.mimetype || 'video/mp4', caption: inner.videoMessage.caption || '' };
+    if (inner.ptvMessage) return { type: 'video', mime: inner.ptvMessage.mimetype || 'video/mp4', caption: '' };
+    if (inner.audioMessage) return { type: 'audio', mime: inner.audioMessage.mimetype || 'audio/ogg', caption: '' };
+    if (inner.stickerMessage) return { type: 'sticker', mime: inner.stickerMessage.mimetype || 'image/webp', caption: '' };
+    if (inner.documentMessage) return { type: 'document', mime: inner.documentMessage.mimetype || 'application/octet-stream', caption: inner.documentMessage.fileName || '' };
     return null;
 }
 

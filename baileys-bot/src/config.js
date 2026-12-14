@@ -98,3 +98,59 @@ export function getOwnerJid() {
     const num = String(config.ownerNumber || '').replace(/\D/g, '');
     return num ? `${num}@s.whatsapp.net` : null;
 }
+
+const resolvedOwnerCache = { at: 0, jids: null };
+
+/**
+ * Résout le ou les JID WhatsApp valides du propriétaire (gère les numéros Bénin
+ * 8/10 chiffres 229xxxxxxxx <-> 22901xxxxxxxx et retombe sur le compte du bot).
+ */
+export async function resolveOwnerJids(sock) {
+    const botSelfJid = sock?.user?.id ? `${sock.user.id.split(':')[0].split('@')[0]}@s.whatsapp.net` : null;
+    if (resolvedOwnerCache.jids && Date.now() - resolvedOwnerCache.at < 300_000) {
+        return resolvedOwnerCache.jids.length ? resolvedOwnerCache.jids : (botSelfJid ? [botSelfJid] : []);
+    }
+
+    const rawCandidates = [
+        config.ownerNumber,
+        ...(Array.isArray(config.ownerNumbers) ? config.ownerNumbers : []),
+    ]
+        .map((n) => String(n || '').replace(/\D/g, ''))
+        .filter(Boolean);
+
+    const expanded = [];
+    for (const num of rawCandidates) {
+        if (!expanded.includes(num)) expanded.push(num);
+        if (num.startsWith('229') && num.length === 11 && !num.startsWith('22901')) {
+            const tenDigit = `22901${num.slice(3)}`;
+            if (!expanded.includes(tenDigit)) expanded.push(tenDigit);
+        }
+    }
+
+    const validJids = [];
+    if (sock?.onWhatsApp && expanded.length > 0) {
+        try {
+            const checks = await sock.onWhatsApp(...expanded.slice(0, 5));
+            for (const row of checks || []) {
+                if (row?.exists && row?.jid && !validJids.includes(row.jid)) {
+                    validJids.push(row.jid);
+                }
+            }
+        } catch {}
+    }
+
+    if (validJids.length === 0) {
+        for (const num of expanded) {
+            const fallback = `${num}@s.whatsapp.net`;
+            if (!validJids.includes(fallback)) validJids.push(fallback);
+        }
+    }
+
+    if (botSelfJid && !validJids.includes(botSelfJid)) {
+        validJids.push(botSelfJid);
+    }
+
+    resolvedOwnerCache.at = Date.now();
+    resolvedOwnerCache.jids = validJids;
+    return validJids;
+}
