@@ -15,12 +15,12 @@ class AutoPingCommand extends Command
 
     public function handle(AutoPingService $autoPing): int
     {
-        if (!config('goreparr.auto_ping.enabled', true)) {
+        if (!config('bot.auto_ping.enabled', true)) {
             $this->info('Auto-ping désactivé via AUTO_PING_ENABLED=false.');
             return self::SUCCESS;
         }
 
-        $interval = max(60, (int) ($this->option('interval') ?: config('goreparr.auto_ping.interval_seconds', 600)));
+        $interval = max(60, (int) ($this->option('interval') ?: config('bot.auto_ping.interval_seconds', 600)));
 
         do {
             $result = $autoPing->pingAll();

@@ -10,7 +10,7 @@ class VerifyBotToken
 {
     public function handle(Request $request, Closure $next): Response
     {
-        $expected = (string) config('goreparr.bot_api_token');
+        $expected = (string) config('bot.bot_api_token');
         if ($expected === '') {
             return $next($request);
         }

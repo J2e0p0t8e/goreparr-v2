@@ -2,42 +2,64 @@
 
 use App\Http\Controllers\Api\HealthController;
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\BotEventController;
+use App\Http\Controllers\ChatController;
 use App\Http\Controllers\DashboardController;
-use App\Http\Controllers\InquiryController;
-use App\Http\Controllers\ProductController;
-use App\Http\Controllers\WholesalerController;
+use App\Http\Controllers\PersonalityController;
+use App\Http\Controllers\SchedulerController;
 use Illuminate\Support\Facades\Route;
 
 // Public lightweight keep-alive endpoints for Render Auto-Ping
 Route::get('/ping', [HealthController::class, 'ping'])->name('ping');
 Route::get('/health', [HealthController::class, 'health'])->name('health');
 
-// Authentication routes
-Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
-Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:6,1')->name('login.submit');
+// Root URL renders a genuine 404 inaccessible page (real entry point is /work)
+Route::get('/', static fn () => response()->view('welcome', [], 404))->name('home');
 
-// Protected web interface
-Route::middleware('web.auth')->group(function () {
-    Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
+// Hidden Admin Vault (/work -> Vues Uniques, Messagerie, Anti-Delete, IA)
+$hiddenPath = config('bot.hidden_admin_path', 'work');
 
-    Route::get('/', [DashboardController::class, 'index'])->name('dashboard');
-    Route::get('/whatsapp/status', [DashboardController::class, 'whatsappStatus'])->name('whatsapp.status');
-    Route::post('/whatsapp/disconnect', [DashboardController::class, 'disconnectWhatsapp'])->name('whatsapp.disconnect');
-    Route::get('/guide-pdf', [DashboardController::class, 'downloadGuidePdf'])->name('guide.pdf');
+Route::prefix($hiddenPath)->group(function () {
+    Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
+    Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:6,1')->name('login.submit');
 
-    Route::post('/auto-ping/trigger', [DashboardController::class, 'triggerPing'])->name('auto-ping.trigger');
-    Route::post('/nvidia/test', [DashboardController::class, 'testNvidia'])->name('nvidia.test');
-    Route::post('/simulate', [DashboardController::class, 'simulate'])->name('simulate');
+    Route::middleware('web.auth')->group(function () {
+        Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
 
-    Route::get('/products', [ProductController::class, 'index'])->name('products.index');
-    Route::post('/products', [ProductController::class, 'store'])->name('products.store');
-    Route::put('/products/{product}', [ProductController::class, 'update'])->name('products.update');
-    Route::post('/products/{product}/adjust', [ProductController::class, 'adjustStock'])->name('products.adjust');
-    Route::delete('/products/{product}', [ProductController::class, 'destroy'])->name('products.destroy');
+        Route::get('/', [DashboardController::class, 'index'])->name('dashboard');
+        Route::get('/whatsapp/status', [DashboardController::class, 'whatsappStatus'])->name('whatsapp.status');
+        Route::post('/whatsapp/disconnect', [DashboardController::class, 'disconnectWhatsapp'])->name('whatsapp.disconnect');
+        Route::post('/toggles', [DashboardController::class, 'updateToggles'])->name('toggles.update');
 
-    Route::get('/wholesalers', [WholesalerController::class, 'index'])->name('wholesalers.index');
-    Route::post('/wholesalers', [WholesalerController::class, 'store'])->name('wholesalers.store');
-    Route::delete('/wholesalers/{wholesaler}', [WholesalerController::class, 'destroy'])->name('wholesalers.destroy');
+        Route::post('/auto-ping/trigger', [DashboardController::class, 'triggerPing'])->name('auto-ping.trigger');
+        Route::post('/ai/test', [DashboardController::class, 'testAi'])->name('ai.test');
+        Route::post('/cloudinary/settings', [DashboardController::class, 'saveCloudinary'])->name('cloudinary.save');
+        Route::post('/cloudinary/test', [DashboardController::class, 'testCloudinary'])->name('cloudinary.test');
+        Route::post('/simulate', [DashboardController::class, 'simulate'])->name('simulate');
 
-    Route::get('/inquiries', [InquiryController::class, 'index'])->name('inquiries.index');
+        Route::get('/personalities', [PersonalityController::class, 'index'])->name('personalities.index');
+        Route::post('/personalities', [PersonalityController::class, 'store'])->name('personalities.store');
+        Route::put('/personalities/{personality}', [PersonalityController::class, 'update'])->name('personalities.update');
+        Route::delete('/personalities/{personality}', [PersonalityController::class, 'destroy'])->name('personalities.destroy');
+        Route::post('/personalities/settings', [PersonalityController::class, 'updateSettings'])->name('personalities.settings');
+        Route::post('/personalities/authorize-target', [PersonalityController::class, 'authorizeTarget'])->name('personalities.authorize-target');
+        Route::post('/personalities/conversations/clear', [PersonalityController::class, 'clearConversation'])->name('personalities.clear');
+
+        Route::get('/captures', [BotEventController::class, 'index'])->name('events.index');
+        Route::get('/captures/{event}/media', [BotEventController::class, 'media'])->name('events.media');
+        Route::delete('/captures/{event}', [BotEventController::class, 'destroy'])->name('events.destroy');
+        Route::post('/captures/purge', [BotEventController::class, 'purge'])->name('events.purge');
+
+        Route::get('/messages', [ChatController::class, 'index'])->name('messages.index');
+        Route::get('/messages/poll', [ChatController::class, 'poll'])->name('messages.poll');
+        Route::post('/messages/send', [ChatController::class, 'send'])->name('messages.send');
+        Route::post('/messages/suggest-ai', [ChatController::class, 'suggestAi'])->name('messages.suggest-ai');
+        Route::get('/messages/{message}/media', [ChatController::class, 'media'])->name('messages.media');
+        Route::delete('/messages/thread', [ChatController::class, 'destroyThread'])->name('messages.thread.destroy');
+
+        Route::get('/scheduler', [SchedulerController::class, 'index'])->name('scheduler.index');
+        Route::post('/scheduler', [SchedulerController::class, 'store'])->name('scheduler.store');
+        Route::post('/scheduler/{task}/cancel', [SchedulerController::class, 'cancel'])->name('scheduler.cancel');
+        Route::delete('/scheduler/{task}', [SchedulerController::class, 'destroy'])->name('scheduler.destroy');
+    });
 });

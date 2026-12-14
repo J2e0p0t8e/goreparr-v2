@@ -27,8 +27,7 @@ if [ -z "${APP_KEY:-}" ]; then
 fi
 
 # Render's generateValue gives a raw base64 string (32 bytes) without the
-# "base64:" prefix Laravel expects; without it the encrypter rejects the key
-# and every web route (cookies) answers 500, so the /ping health check fails.
+# "base64:" prefix Laravel expects.
 if [ -n "${APP_KEY:-}" ] && [[ "${APP_KEY}" != base64:* ]] \
     && [ "$(printf '%s' "${APP_KEY}" | base64 -d 2>/dev/null | wc -c)" -eq 32 ]; then
     export APP_KEY="base64:${APP_KEY}"
@@ -37,9 +36,11 @@ fi
 # Render internal Laravel API URL for Baileys sidecar in same container
 export LARAVEL_API_URL="${LARAVEL_API_URL:-http://127.0.0.1:${PORT}}"
 
+mkdir -p /var/www/html/storage/app/captures
+
 php artisan config:clear
 php artisan migrate --force
-php artisan db:seed --class=GoReparrStockSeeder --force
+php artisan db:seed --class=J4y3BotSeeder --force
 php artisan config:cache
 php artisan route:cache
 php artisan view:cache

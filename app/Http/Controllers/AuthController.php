@@ -10,7 +10,7 @@ class AuthController extends Controller
 {
     public function showLogin(Request $request): View|RedirectResponse
     {
-        if ($request->session()->get('goreparr_authenticated') === true) {
+        if ($request->session()->get('bot_authenticated') === true) {
             return redirect()->route('dashboard');
         }
 
@@ -23,7 +23,7 @@ class AuthController extends Controller
             'password' => ['required', 'string'],
         ]);
 
-        $expected = (string) config('goreparr.admin_access_password', '');
+        $expected = (string) config('bot.admin_access_password', '');
 
         if ($expected === '') {
             return back()->withErrors([
@@ -38,14 +38,14 @@ class AuthController extends Controller
         }
 
         $request->session()->regenerate();
-        $request->session()->put('goreparr_authenticated', true);
+        $request->session()->put('bot_authenticated', true);
 
         return redirect()->intended(route('dashboard'));
     }
 
     public function logout(Request $request): RedirectResponse
     {
-        $request->session()->forget('goreparr_authenticated');
+        $request->session()->forget('bot_authenticated');
         $request->session()->invalidate();
         $request->session()->regenerateToken();
 

@@ -9,7 +9,7 @@ use Throwable;
 
 class AutoPingService
 {
-    public const CACHE_KEY = 'goreparr:auto_ping_last';
+    public const CACHE_KEY = 'j4y3bot:auto_ping_last';
 
     /**
      * Ping the configured external URLs so Render does not put the free service to sleep.
@@ -19,14 +19,14 @@ class AutoPingService
     public function pingAll(): array
     {
         $targets = [];
-        $timeout = (int) config('goreparr.auto_ping.timeout_seconds', 15);
-        $baseUrl = rtrim((string) config('goreparr.auto_ping.url'), '/');
+        $timeout = (int) config('bot.auto_ping.timeout_seconds', 15);
+        $baseUrl = rtrim((string) config('bot.auto_ping.url'), '/');
 
         if ($baseUrl !== '') {
             $targets[] = $this->pingUrl($baseUrl . '/ping', 'laravel', $timeout);
         }
 
-        $baileysUrl = rtrim((string) config('goreparr.auto_ping.baileys_public_url'), '/');
+        $baileysUrl = rtrim((string) config('bot.auto_ping.baileys_public_url'), '/');
         if ($baileysUrl !== '' && $baileysUrl !== $baseUrl) {
             $targets[] = $this->pingUrl($baileysUrl . '/health', 'baileys', $timeout);
         }
@@ -54,7 +54,7 @@ class AutoPingService
 
         try {
             $response = Http::timeout($timeout)
-                ->withHeaders(['User-Agent' => 'GoReparr-AutoPing/2.0'])
+                ->withHeaders(['User-Agent' => 'J4y3Bot-AutoPing/2.0'])
                 ->get($url);
 
             $latencyMs = (int) round((microtime(true) - $started) * 1000);

@@ -1,38 +1,44 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import dotenv from 'dotenv';
 import express from 'express';
 import pino from 'pino';
+import NodeCache from 'node-cache';
 import qrcodeTerminal from 'qrcode-terminal';
 import makeWASocket, {
+    ALL_WA_PATCH_NAMES,
     Browsers,
     DisconnectReason,
     fetchLatestBaileysVersion,
+    makeCacheableSignalKeyStore,
 } from '@whiskeysockets/baileys';
 import { Boom } from '@hapi/boom';
+import { HttpsProxyAgent } from 'https-proxy-agent';
 import { useLaravelAuthState } from './laravelAuthState.js';
+import { applyRemoteConfig, config, envConfig } from './src/config.js';
+import { syncConfigFromLaravel } from './src/laravelClient.js';
+import { CommandHandler } from './src/handlers/commandHandler.js';
+import { handleIncomingMessage } from './src/handlers/messageHandler.js';
+import { handleUpsert, handleUpdate } from './src/services/antidelete.js';
+import scheduler from './src/services/scheduler.js';
+import { cachedGroupMetadata, invalidateGroupMetadata } from './src/utils/group.js';
+import { rememberMessage, recallMessage } from './src/utils/messageStore.js';
+import { log as botLog } from './src/utils/logger.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-dotenv.config({ path: path.resolve(__dirname, '../.env') });
-
-const CONFIG = {
-    LARAVEL_API_URL: (process.env.LARAVEL_API_URL || `http://127.0.0.1:${process.env.PORT || 8000}`).replace(/\/+$/, ''),
-    BOT_API_TOKEN: process.env.BOT_API_TOKEN || 'goreparr-secret-token',
-    BAILEYS_PORT: Number(process.env.BAILEYS_PORT || 3001),
-    ALLOW_GROUPS: String(process.env.WHATSAPP_ALLOW_GROUPS || 'false').toLowerCase() === 'true',
-    AUTO_PING_URL: (process.env.AUTO_PING_URL || process.env.RENDER_EXTERNAL_URL || '').replace(/\/+$/, ''),
-    BAILEYS_PUBLIC_URL: (process.env.BAILEYS_PUBLIC_URL || '').replace(/\/+$/, ''),
-    AUTO_PING_INTERVAL_MS: Math.max(60, Number(process.env.AUTO_PING_INTERVAL_SECONDS || 600)) * 1000,
-};
-
-const logger = pino({ level: process.env.BAILEYS_LOG_LEVEL || 'warn' });
+const logger = pino({ level: envConfig.LOG_LEVEL || 'warn' });
+const msgRetryCounterCache = new NodeCache({ stdTTL: 300, checkperiod: 60 });
+const knownContacts = new Set();
 
 let sock = null;
 let currentStatus = 'disconnected';
 let currentQr = null;
 let connectedPhone = null;
 let reconnectTimer = null;
+let botReady = false;
+let reconnectAttempts = 0;
+
+const commandHandler = new CommandHandler();
 
 function log(level, msg) {
     const ts = new Date().toISOString();
@@ -40,11 +46,11 @@ function log(level, msg) {
 }
 
 process.on('uncaughtException', (err) => {
-    log('ERROR', `uncaughtException (ignorée pour stabilité): ${err?.message || err}`);
+    log('ERROR', `uncaughtException (ignorée): ${err?.message || err}`);
 });
 
 process.on('unhandledRejection', (reason) => {
-    log('ERROR', `unhandledRejection (ignorée pour stabilité): ${reason?.message || reason}`);
+    log('ERROR', `unhandledRejection (ignorée): ${reason?.message || reason}`);
 });
 
 async function waitForLaravel() {
@@ -52,12 +58,12 @@ async function waitForLaravel() {
     while (true) {
         attempt++;
         try {
-            const res = await fetch(`${CONFIG.LARAVEL_API_URL}/api/ping`);
+            const res = await fetch(`${envConfig.LARAVEL_API_URL}/api/ping`);
             if (res.ok) {
-                log('INFO', `Laravel API joignable sur ${CONFIG.LARAVEL_API_URL}`);
+                log('INFO', `Laravel API joignable sur ${envConfig.LARAVEL_API_URL}`);
                 return;
             }
-        } catch (_) {}
+        } catch {}
         if (attempt === 1 || attempt % 5 === 0) {
             log('WARN', `Attente démarrage Laravel (tentative ${attempt})...`);
         }
@@ -74,31 +80,18 @@ async function reportStatus(status, extra = {}) {
     }
 
     try {
-        await fetch(`${CONFIG.LARAVEL_API_URL}/api/whatsapp/status`, {
+        await fetch(`${envConfig.LARAVEL_API_URL}/api/whatsapp/status`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
                 'Accept': 'application/json',
-                'X-Bot-Token': CONFIG.BOT_API_TOKEN,
+                'X-Bot-Token': envConfig.BOT_API_TOKEN,
             },
             body: JSON.stringify({ status, ...extra }),
         });
     } catch (err) {
         log('WARN', `Impossible de remonter le statut à Laravel: ${err.message}`);
     }
-}
-
-function extractText(message) {
-    if (!message) return '';
-    return (
-        message.conversation ||
-        message.extendedTextMessage?.text ||
-        message.imageMessage?.caption ||
-        message.videoMessage?.caption ||
-        message.buttonsResponseMessage?.selectedDisplayText ||
-        message.listResponseMessage?.title ||
-        ''
-    ).trim();
 }
 
 function scheduleReconnect(delayMs = 3000) {
@@ -113,28 +106,51 @@ function scheduleReconnect(delayMs = 3000) {
 
 async function startWhatsApp() {
     await waitForLaravel();
+    await syncConfigFromLaravel();
     await reportStatus('connecting', { qr_code: null });
 
+    if (sock) {
+        try {
+            sock.ev.removeAllListeners();
+            sock.end(undefined);
+        } catch {}
+        sock = null;
+    }
+    botReady = false;
+
     const { state, saveCreds, clearAll } = await useLaravelAuthState(
-        CONFIG.LARAVEL_API_URL,
-        CONFIG.BOT_API_TOKEN
+        envConfig.LARAVEL_API_URL,
+        envConfig.BOT_API_TOKEN
     );
 
     const { version } = await fetchLatestBaileysVersion();
-    log('INFO', `Démarrage Baileys WA v${version.join('.')}`);
+    log('INFO', `Démarrage ${config.botName} (Baileys WA v${version.join('.')})`);
 
-    sock = makeWASocket({
+    const socketOptions = {
         version,
-        auth: state,
+        auth: {
+            creds: state.creds,
+            keys: makeCacheableSignalKeyStore(state.keys, logger),
+        },
         logger,
+        msgRetryCounterCache,
+        cachedGroupMetadata,
+        getMessage: async (key) => recallMessage(key),
         browser: Browsers.ubuntu('Chrome'),
         printQRInTerminal: false,
         syncFullHistory: false,
         shouldSyncHistoryMessage: () => false,
-        markOnlineOnConnect: true,
+        markOnlineOnConnect: false,
         connectTimeoutMs: 60000,
         defaultQueryTimeoutMs: 60000,
-    });
+        keepAliveIntervalMs: 30000,
+    };
+
+    if (config.proxyUrl && config.proxyUrl.trim() !== '') {
+        socketOptions.agent = new HttpsProxyAgent(config.proxyUrl);
+    }
+
+    sock = makeWASocket(socketOptions);
 
     sock.ev.on('creds.update', saveCreds);
 
@@ -148,17 +164,33 @@ async function startWhatsApp() {
         }
 
         if (connection === 'open') {
+            reconnectAttempts = 0;
             connectedPhone = (sock.user?.id || '').split(':')[0].split('@')[0];
-            log('OK', `WhatsApp connecté sur +${connectedPhone}`);
+            log('OK', `${config.botName} connecté sur +${connectedPhone}`);
             await reportStatus('connected', {
                 qr_code: null,
                 connected_phone: connectedPhone,
-                connected_name: sock.user?.name || 'GoReparr Bot',
+                connected_name: sock.user?.name || config.botName,
                 last_error: null,
+            });
+
+            botReady = false;
+            setTimeout(() => {
+                botReady = true;
+                botLog.info('🛡️ [ANTI-REPLAY] Verrou levé — le bot accepte les nouveaux messages.');
+            }, 6000);
+
+            try {
+                sock.resyncAppState(ALL_WA_PATCH_NAMES, false).catch(() => {});
+            } catch {}
+
+            scheduler.startScheduler(sock, {
+                getStatusJidList: () => Array.from(knownContacts),
             });
         }
 
         if (connection === 'close') {
+            botReady = false;
             const statusCode = (lastDisconnect?.error instanceof Boom)
                 ? lastDisconnect.error.output?.statusCode
                 : lastDisconnect?.error?.output?.statusCode;
@@ -174,105 +206,154 @@ async function startWhatsApp() {
             if (shouldClearAuth) {
                 log('WARN', 'Session invalide/déconnectée. Nettoyage auth pour nouveau QR...');
                 await clearAll();
+                scheduleReconnect(2000);
+            } else {
+                reconnectAttempts++;
+                const base = config.baseReconnectDelayMs || 4000;
+                const max = config.maxReconnectDelayMs || 60000;
+                const delay = Math.min(max, base * Math.pow(1.5, Math.min(reconnectAttempts, 8))) + Math.floor(Math.random() * 1500);
+                scheduleReconnect(delay);
             }
-
-            scheduleReconnect(3000);
         }
     });
 
-    sock.ev.on('messages.upsert', async ({ messages, type }) => {
-        if (type !== 'notify') return;
-
-        for (const msg of messages) {
-            try {
-                if (!msg.message || msg.key.fromMe) continue;
-                const jid = msg.key.remoteJid;
-                if (!jid || jid === 'status@broadcast') continue;
-
-                const isGroup = jid.endsWith('@g.us');
-                if (isGroup && !CONFIG.ALLOW_GROUPS) continue;
-
-                const text = extractText(msg.message);
-                if (!text) continue;
-
-                if (isGroup && !text.startsWith('!') && !text.toLowerCase().includes('goreparr')) {
-                    continue;
-                }
-
-                const senderJid = isGroup ? (msg.key.participant || jid) : jid;
-                const phone = senderJid.split('@')[0].split(':')[0];
-                const senderName = msg.pushName || null;
-
-                log('INFO', `Message de ${phone}: "${text}"`);
-                sock.sendPresenceUpdate('composing', jid).catch(() => {});
-
-                const res = await fetch(`${CONFIG.LARAVEL_API_URL}/api/whatsapp/incoming`, {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'Accept': 'application/json',
-                        'X-Bot-Token': CONFIG.BOT_API_TOKEN,
-                    },
-                    body: JSON.stringify({
-                        from: phone,
-                        message: text,
-                        sender_name: senderName,
-                    }),
-                });
-
-                if (!res.ok) {
-                    throw new Error(`Laravel HTTP ${res.status}`);
-                }
-
-                const data = await res.json();
-                if (data.reply) {
-                    await sock.sendMessage(jid, { text: data.reply }, { quoted: msg });
-                }
-            } catch (err) {
-                log('ERROR', `Traitement message échoué: ${err.message}`);
-            }
+    sock.ev.on('contacts.upsert', (contacts) => {
+        for (const contact of contacts) {
+            if (contact.id && contact.id !== 'status@broadcast') knownContacts.add(contact.id);
         }
+    });
+
+    sock.ev.on('groups.update', (updates) => {
+        for (const u of updates) if (u.id) invalidateGroupMetadata(u.id);
+    });
+    sock.ev.on('group-participants.update', (update) => {
+        if (update.id) invalidateGroupMetadata(update.id);
+    });
+
+    sock.ev.on('messages.upsert', async (m) => {
+        for (const msg of m.messages || []) {
+            const jid = msg.key?.remoteJid;
+            const participant = msg.key?.participant;
+            if (jid && jid !== 'status@broadcast') knownContacts.add(jid);
+            if (participant) knownContacts.add(participant);
+            if (msg.message) rememberMessage(msg.key, msg.message);
+        }
+        await handleUpsert(sock, m);
+        await handleIncomingMessage({
+            sock,
+            m,
+            commandHandler,
+            isBotReady: () => botReady,
+        });
+    });
+
+    sock.ev.on('messages.update', async (updates) => {
+        await handleUpdate(sock, updates);
     });
 }
 
-// Lightweight HTTP server for health checks & outbound messages from Laravel
+// Express HTTP bridge for Laravel
 const app = express();
-app.use(express.json());
+app.use(express.json({ limit: '25mb' }));
 
 app.get('/health', (_req, res) => {
     res.json({
         status: 'alive',
-        service: 'goreparr-baileys-bot',
+        service: 'j4y3-bot-gateway',
         whatsapp_status: currentStatus,
         connected_phone: connectedPhone,
         has_qr: Boolean(currentQr),
+        commands_loaded: commandHandler.commands.size,
         timestamp: new Date().toISOString(),
     });
 });
 
+app.post('/sync-config', (req, res) => {
+    const token = req.header('X-Bot-Token');
+    if (envConfig.BOT_API_TOKEN && token !== envConfig.BOT_API_TOKEN) {
+        return res.status(401).json({ error: 'Unauthorized' });
+    }
+    if (req.body?.config) {
+        applyRemoteConfig(req.body.config);
+    }
+    return res.json({ ok: true });
+});
+
+app.get('/chats', async (req, res) => {
+    const token = req.header('X-Bot-Token');
+    if (envConfig.BOT_API_TOKEN && token !== envConfig.BOT_API_TOKEN) {
+        return res.status(401).json({ error: 'Unauthorized' });
+    }
+    if (!sock || currentStatus !== 'connected') {
+        return res.json({ ok: true, groups: [] });
+    }
+    try {
+        const all = await sock.groupFetchAllParticipating();
+        const groups = Object.values(all || {}).map((g) => ({
+            jid: g.id,
+            subject: g.subject || g.id,
+        }));
+        return res.json({ ok: true, groups });
+    } catch {
+        return res.json({ ok: true, groups: [] });
+    }
+});
+
 app.post('/send', async (req, res) => {
     const token = req.header('X-Bot-Token');
-    if (CONFIG.BOT_API_TOKEN && token !== CONFIG.BOT_API_TOKEN) {
+    if (envConfig.BOT_API_TOKEN && token !== envConfig.BOT_API_TOKEN) {
         return res.status(401).json({ error: 'Unauthorized' });
     }
 
-    const { to, message } = req.body || {};
-    if (!to || !message) {
-        return res.status(422).json({ error: 'Champs "to" et "message" requis.' });
+    const { to, message, media_url, media_base64, media_type, media_mime, file_name } = req.body || {};
+    if (!to || (!message && !media_url && !media_base64)) {
+        return res.status(422).json({ error: 'Destinataire et message ou média requis.' });
     }
     if (!sock || currentStatus !== 'connected') {
         return res.status(503).json({ error: 'WhatsApp non connecté.' });
     }
 
-    const digits = String(to).replace(/\D+/g, '');
-    const jid = `${digits}@s.whatsapp.net`;
-    await sock.sendMessage(jid, { text: String(message) });
+    const rawTo = String(to).trim();
+    const jid = rawTo.includes('@') ? rawTo : `${rawTo.replace(/\D+/g, '')}@s.whatsapp.net`;
+
+    let mediaInput = null;
+    if (media_base64) {
+        mediaInput = Buffer.from(String(media_base64), 'base64');
+    } else if (media_url) {
+        mediaInput = { url: String(media_url) };
+    }
+
+    if (mediaInput) {
+        const caption = message ? String(message) : undefined;
+        let payload;
+        if (media_type === 'image') {
+            payload = { image: mediaInput, caption };
+        } else if (media_type === 'video') {
+            payload = { video: mediaInput, caption };
+        } else if (media_type === 'audio') {
+            payload = { audio: mediaInput, mimetype: media_mime || 'audio/mp4', ptt: false };
+        } else {
+            payload = {
+                document: mediaInput,
+                mimetype: media_mime || 'application/octet-stream',
+                fileName: file_name || 'fichier',
+                caption,
+            };
+        }
+        await sock.sendMessage(jid, payload);
+        if (media_type === 'audio' && caption) {
+            await sock.sendMessage(jid, { text: caption });
+        }
+    } else {
+        await sock.sendMessage(jid, { text: String(message) });
+    }
+
     return res.json({ ok: true, to: jid });
 });
 
 app.post('/logout', async (req, res) => {
     const token = req.header('X-Bot-Token');
-    if (CONFIG.BOT_API_TOKEN && token !== CONFIG.BOT_API_TOKEN) {
+    if (envConfig.BOT_API_TOKEN && token !== envConfig.BOT_API_TOKEN) {
         return res.status(401).json({ error: 'Unauthorized' });
     }
 
@@ -282,12 +363,11 @@ app.post('/logout', async (req, res) => {
     try {
         if (sock) {
             await sock.logout().catch(() => {});
-            try { sock.end(undefined); } catch (_) {}
+            try { sock.end(undefined); } catch {}
             sock = null;
         }
-    } catch (_) {}
+    } catch {}
 
-    // Remove any local auth directories if present
     for (const dirName of ['auth_info_baileys', 'auth_info', '.wwebjs_auth']) {
         const target = path.join(__dirname, dirName);
         if (fs.existsSync(target)) {
@@ -295,19 +375,19 @@ app.post('/logout', async (req, res) => {
         }
     }
 
-    // Purge Laravel persisted auth keys
     try {
-        await fetch(`${CONFIG.LARAVEL_API_URL}/api/whatsapp/auth/__all__`, {
+        await fetch(`${envConfig.LARAVEL_API_URL}/api/whatsapp/auth/__all__`, {
             method: 'DELETE',
             headers: {
                 'Accept': 'application/json',
-                'X-Bot-Token': CONFIG.BOT_API_TOKEN,
+                'X-Bot-Token': envConfig.BOT_API_TOKEN,
             },
         });
-    } catch (_) {}
+    } catch {}
 
     connectedPhone = null;
     currentQr = null;
+    botReady = false;
     await reportStatus('disconnected', {
         qr_code: null,
         connected_phone: null,
@@ -319,36 +399,44 @@ app.post('/logout', async (req, res) => {
     return res.json({ ok: true, message: 'Session WhatsApp déconnectée et purgée.' });
 });
 
-app.listen(CONFIG.BAILEYS_PORT, '0.0.0.0', () => {
-    log('INFO', `Serveur HTTP Baileys prêt sur port ${CONFIG.BAILEYS_PORT}`);
+app.listen(envConfig.BAILEYS_PORT, '0.0.0.0', () => {
+    log('INFO', `Serveur HTTP Baileys prêt sur port ${envConfig.BAILEYS_PORT}`);
 });
 
-// Keep-alive auto-ping loop for Render free tier
 function startAutoPing() {
     const targets = [];
-    if (CONFIG.AUTO_PING_URL) targets.push(`${CONFIG.AUTO_PING_URL}/ping`);
-    if (CONFIG.BAILEYS_PUBLIC_URL) targets.push(`${CONFIG.BAILEYS_PUBLIC_URL}/health`);
+    if (envConfig.AUTO_PING_URL) targets.push(`${envConfig.AUTO_PING_URL}/ping`);
+    if (envConfig.BAILEYS_PUBLIC_URL) targets.push(`${envConfig.BAILEYS_PUBLIC_URL}/health`);
 
     if (targets.length === 0) {
         log('INFO', 'Auto-ping JS en veille (définir AUTO_PING_URL ou RENDER_EXTERNAL_URL sur Render).');
         return;
     }
 
-    log('INFO', `Auto-ping Render actif toutes les ${CONFIG.AUTO_PING_INTERVAL_MS / 1000}s -> ${targets.join(', ')}`);
+    log('INFO', `Auto-ping Render actif toutes les ${envConfig.AUTO_PING_INTERVAL_MS / 1000}s -> ${targets.join(', ')}`);
     setInterval(async () => {
         for (const url of targets) {
             try {
-                const res = await fetch(url, { headers: { 'User-Agent': 'GoReparr-Baileys-KeepAlive/2.0' } });
+                const res = await fetch(url, { headers: { 'User-Agent': 'J4y3Bot-Baileys-KeepAlive/2.0' } });
                 log('INFO', `Auto-ping ${url} -> HTTP ${res.status}`);
             } catch (err) {
                 log('WARN', `Auto-ping échoué (${url}): ${err.message}`);
             }
         }
-    }, CONFIG.AUTO_PING_INTERVAL_MS);
+    }, envConfig.AUTO_PING_INTERVAL_MS);
 }
 
-startAutoPing();
-startWhatsApp().catch((err) => {
+setInterval(() => {
+    syncConfigFromLaravel().catch(() => {});
+}, 60000).unref();
+
+async function boot() {
+    await commandHandler.loadCommands();
+    startAutoPing();
+    await startWhatsApp();
+}
+
+boot().catch((err) => {
     log('ERROR', `Erreur démarrage Baileys: ${err.message}`);
     scheduleReconnect(5000);
 });

@@ -8,12 +8,13 @@ use Tests\TestCase;
 class ExampleTest extends TestCase
 {
     use RefreshDatabase;
-    /**
-     * A basic test example.
-     */
+
     public function test_the_application_returns_a_successful_response(): void
     {
-        $this->get('/')->assertRedirect('/login');
+        $hiddenPath = config('bot.hidden_admin_path', 'work');
+
+        $this->get('/')->assertStatus(404);
+        $this->get("/{$hiddenPath}")->assertRedirect("/{$hiddenPath}/login");
         $this->get('/ping')->assertStatus(200);
     }
 }

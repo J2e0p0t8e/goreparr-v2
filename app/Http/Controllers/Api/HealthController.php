@@ -5,7 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\WhatsappBotStatus;
 use App\Services\AutoPingService;
-use App\Services\NvidiaAiService;
+use App\Services\BotAiService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\DB;
 use Throwable;
@@ -16,12 +16,12 @@ class HealthController extends Controller
     {
         return response()->json([
             'status' => 'alive',
-            'service' => 'goreparr-v2-laravel',
+            'service' => 'j4y3-bot-laravel',
             'timestamp' => now()->toIso8601String(),
         ]);
     }
 
-    public function health(AutoPingService $autoPing, NvidiaAiService $nvidia): JsonResponse
+    public function health(AutoPingService $autoPing, BotAiService $aiService): JsonResponse
     {
         $dbOk = true;
         $dbError = null;
@@ -37,12 +37,13 @@ class HealthController extends Controller
 
         return response()->json([
             'status' => $dbOk ? 'ok' : 'degraded',
-            'service' => 'goreparr-v2-laravel',
+            'service' => 'j4y3-bot-laravel',
             'database' => $dbOk ? 'connected' : 'error',
             'database_error' => $dbError,
-            'ai_nvidia' => [
-                'active' => $nvidia->isActive(),
-                'model' => $nvidia->getModel(),
+            'ai' => [
+                'active' => $aiService->isAnyProviderConfigured(),
+                'provider' => $aiService->activeProvider(),
+                'model' => $aiService->activeModel(),
             ],
             'whatsapp_bot' => [
                 'status' => $bot->status,

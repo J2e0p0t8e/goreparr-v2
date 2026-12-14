@@ -1,200 +1,281 @@
 @extends('layouts.app')
 
 @section('content')
-<div class="space-y-6">
-    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-            <h1 class="text-2xl font-bold text-navy">Tour de Contrôle — Stock &amp; WhatsApp</h1>
-            <p class="text-sm text-slate-600">Grand Nokoué (6 Micro-Zones) · Gestion des pièces et réponses automatiques aux clients</p>
-        </div>
+<div class="vue-tete">
+    <div>
+        <h2>Tour de <span class="mot-braise">Contrôle</span></h2>
+        <p class="aide">Vue Unique · Anti-Delete · IA Humaine · Planificateur</p>
+    </div>
+    <div class="ligne">
+        <a href="{{ route('messages.index') }}" class="btn btn-braise btn-mini">Messagerie &amp; Réponses</a>
+        <a href="{{ route('events.index', ['type' => 'view_once']) }}" class="btn btn-discret btn-mini">Vues Uniques</a>
+        <form method="POST" action="{{ route('ai.test') }}">
+            @csrf
+            <button type="submit" class="btn btn-principal btn-mini">
+                Tester l'IA ({{ strtoupper($botConfig['aiProvider']) }})
+            </button>
+        </form>
         <form method="POST" action="{{ route('auto-ping.trigger') }}">
             @csrf
-            <button type="submit" class="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-navy hover:bg-slate-800 text-white text-sm font-medium shadow-sm transition">
-                <span>Actualiser l'état du service</span>
+            <button type="submit" class="btn btn-discret btn-mini">
+                Vérifier le service
             </button>
         </form>
     </div>
+</div>
 
-    <!-- KPI Cards -->
-    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
-            <div class="text-xs font-medium text-slate-500 uppercase tracking-wider">Références Actives</div>
-            <div class="mt-2 flex items-baseline justify-between">
-                <span class="text-3xl font-bold text-navy tabular-nums">{{ $totalProducts }}</span>
-                <span class="text-xs font-medium text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full">{{ $inStockCount }} en stock</span>
-            </div>
-        </div>
-
-        <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
-            <div class="text-xs font-medium text-slate-500 uppercase tracking-wider">Alertes Rupture / Seuil</div>
-            <div class="mt-2 flex items-baseline justify-between">
-                <span class="text-3xl font-bold {{ $lowOrOutCount > 0 ? 'text-amber-600' : 'text-navy' }} tabular-nums">{{ $lowOrOutCount }}</span>
-                <a href="{{ route('products.index', ['stock' => 'low']) }}" class="text-xs text-tealbrand hover:underline">Voir →</a>
-            </div>
-        </div>
-
-        <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
-            <div class="text-xs font-medium text-slate-500 uppercase tracking-wider">Grossistes Partenaires</div>
-            <div class="mt-2 flex items-baseline justify-between">
-                <span class="text-3xl font-bold text-navy tabular-nums">{{ $wholesalersCount }}</span>
-                <span class="text-xs text-slate-500">6 micro-zones</span>
-            </div>
-        </div>
-
-        <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
-            <div class="text-xs font-medium text-slate-500 uppercase tracking-wider">Demandes WhatsApp (24h)</div>
-            <div class="mt-2 flex items-baseline justify-between">
-                <span class="text-3xl font-bold text-tealbrand tabular-nums">{{ $todayInquiriesCount }}</span>
-                <a href="{{ route('inquiries.index') }}" class="text-xs text-tealbrand hover:underline">Journal →</a>
-            </div>
-        </div>
+<!-- KPIs -->
+<div class="grille-kpi">
+    <div class="carte carte-compact">
+        <div class="kpi-lbl">Vues Uniques</div>
+        <div class="kpi-val">{{ $viewOnceCount }}</div>
+        <div style="margin-top: 8px;"><a href="{{ route('events.index', ['type' => 'view_once']) }}" class="aide">Ouvrir</a></div>
     </div>
+    <div class="carte carte-compact">
+        <div class="kpi-lbl">Anti-Delete</div>
+        <div class="kpi-val mot-braise">{{ $antiDeleteCount }}</div>
+        <div style="margin-top: 8px;"><a href="{{ route('events.index', ['type' => 'anti_delete']) }}" class="aide">Ouvrir</a></div>
+    </div>
+    <div class="carte carte-compact">
+        <div class="kpi-lbl">Réponses IA</div>
+        <div class="kpi-val">{{ $aiRepliesCount }}</div>
+        <div style="margin-top: 8px;"><a href="{{ route('personalities.index') }}" class="aide">Modèles</a></div>
+    </div>
+    <div class="carte carte-compact">
+        <div class="kpi-lbl">Planifiés</div>
+        <div class="kpi-val">{{ $pendingTasksCount }}</div>
+        <div style="margin-top: 8px;"><a href="{{ route('scheduler.index') }}" class="aide">Gérer</a></div>
+    </div>
+</div>
 
-    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <!-- WhatsApp Pairing & Status -->
-        <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-4">
-            <div class="flex items-center justify-between">
-                <h2 class="font-semibold text-navy">Connexion WhatsApp</h2>
-                <span id="wa-badge" class="px-2.5 py-0.5 rounded-full text-xs font-semibold
-                    {{ $botStatus->status === 'connected' ? 'bg-emerald-100 text-emerald-800' : ($botStatus->status === 'qr_ready' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-700') }}">
-                    {{ $botStatus->status === 'connected' ? 'CONNECTÉ' : ($botStatus->status === 'qr_ready' ? 'QR PRÊT' : 'DÉCONNECTÉ') }}
-                </span>
-            </div>
+<div class="grille-2" style="align-items: start;">
+    <!-- WhatsApp Pairing & Cloudinary -->
+    <div class="carte pile">
+        <div class="ligne-entre">
+            <h3>Connexion WhatsApp</h3>
+            <span id="wa-badge" class="pastille {{ $botStatus->status === 'connected' ? 'pastille-ok' : ($botStatus->status === 'qr_ready' ? 'pastille-eclat' : '') }}">
+                {{ $botStatus->status === 'connected' ? 'Connecté' : ($botStatus->status === 'qr_ready' ? 'QR Prêt' : 'Déconnecté') }}
+            </span>
+        </div>
 
-            <div id="wa-qr-container" class="{{ $botStatus->qr_code ? '' : 'hidden' }} flex flex-col items-center p-4 bg-slate-50 rounded-lg border border-dashed border-slate-300">
-                <p class="text-xs text-slate-600 mb-3 text-center">Scannez ce QR Code avec WhatsApp → <strong>Appareils connectés</strong></p>
-                <div id="wa-qrcode" class="bg-white p-2 rounded"></div>
-            </div>
+        <div id="wa-qr-container" class="qr-cadre {{ $botStatus->qr_code ? '' : '' }}" @if(!$botStatus->qr_code) hidden @endif>
+            <p class="aide" style="margin-bottom: 10px; text-align: center;">Scanne avec WhatsApp : Appareils connectés</p>
+            <div id="wa-qrcode" class="qr-boite"></div>
+        </div>
 
-            <div id="wa-connected-info" class="{{ $botStatus->status === 'connected' ? '' : 'hidden' }} rounded-lg bg-emerald-50 border border-emerald-200 p-3 text-sm text-emerald-900">
-                <div class="font-semibold">Compte WhatsApp connecté</div>
-                <div class="text-xs mt-1">Numéro : <span id="wa-phone" class="font-mono">{{ $botStatus->connected_phone ?? '—' }}</span></div>
-                <div class="text-xs">Dernière activité : <span id="wa-heartbeat">{{ $botStatus->last_heartbeat_at?->diffForHumans() ?? '—' }}</span></div>
-            </div>
+        <div id="wa-connected-info" class="alerte alerte-ok" @if($botStatus->status !== 'connected') hidden @endif>
+            <div>Compte connecté : <span id="wa-phone" class="mono">{{ $botStatus->connected_phone ?? '—' }}</span></div>
+            <div class="aide" style="color: inherit;">Activité : <span id="wa-heartbeat">{{ $botStatus->last_heartbeat_at?->diffForHumans() ?? '—' }}</span></div>
+        </div>
 
-            <div id="wa-disconnected-info" class="{{ ($botStatus->status !== 'connected' && !$botStatus->qr_code) ? '' : 'hidden' }} rounded-lg bg-slate-50 border border-slate-200 p-3 text-xs text-slate-600">
-                En attente de génération du QR Code de connexion WhatsApp...
-            </div>
+        <div id="wa-disconnected-info" class="groupe" @if($botStatus->status === 'connected' || $botStatus->qr_code) hidden @endif>
+            <span class="aide" style="margin: 0;">En attente du QR Code WhatsApp...</span>
+        </div>
 
-            <form method="POST" action="{{ route('whatsapp.disconnect') }}" onsubmit="return confirm('Déconnecter le compte WhatsApp et supprimer la session enregistrée ?')">
-                @csrf
-                <button type="submit" class="w-full px-3 py-2 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-800 text-xs font-semibold transition">
-                    Déconnecter le compte &amp; purger la session
-                </button>
-            </form>
+        <form method="POST" action="{{ route('whatsapp.disconnect') }}" onsubmit="return confirm('Déconnecter le compte WhatsApp et purger la session ?')">
+            @csrf
+            <button type="submit" class="btn btn-danger btn-mini" style="width: 100%;">
+                Déconnecter &amp; purger la session
+            </button>
+        </form>
 
-            <!-- Service Availability -->
-            <div class="pt-3 border-t border-slate-100 space-y-1.5">
-                <div class="text-xs font-semibold text-slate-500 uppercase">Disponibilité du service</div>
-                @if($lastPing)
-                    <div class="text-xs text-slate-600">
-                        Dernière vérification : <span class="font-medium text-slate-900">{{ \Carbon\Carbon::parse($lastPing['ran_at'])->diffForHumans() }}</span>
-                        — <span class="{{ $lastPing['ok'] ? 'text-emerald-700 font-semibold' : 'text-rose-700 font-semibold' }}">{{ $lastPing['ok'] ? 'Opérationnel' : 'Hors ligne' }}</span>
-                    </div>
+        <div style="padding-top: 12px; border-top: 1px solid var(--trait);" class="pile-sm">
+            <div class="aide" style="margin: 0;">
+                Cloudinary :
+                @if(!empty($cloudinaryStatus['configured']))
+                    <strong style="color: var(--acquis);">Connecté ({{ $cloudinaryStatus['cloud_name'] }})</strong>
                 @else
-                    <p class="text-xs text-slate-500">Surveillance continue active.</p>
+                    <strong style="color: var(--encours);">Non configuré (fallback local)</strong>
                 @endif
             </div>
-        </div>
-
-        <!-- Interactive Simulator -->
-        <div class="lg:col-span-2 bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-4">
-            <div>
-                <h2 class="font-semibold text-navy">Simulateur de Requête Client</h2>
-                <p class="text-xs text-slate-500">Testez directement les réponses sur votre stock sans utiliser de téléphone.</p>
+            <div class="aide" style="margin: 0;">
+                Owner : <span class="mono">+{{ $botConfig['ownerNumber'] }}</span>
             </div>
-
-            <form method="POST" action="{{ route('simulate') }}" class="flex flex-col sm:flex-row gap-2">
-                @csrf
-                <input type="text" name="phone" value="22997000099" placeholder="Téléphone client" class="sm:w-44 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-tealbrand">
-                <input type="text" name="message" value="{{ session('sim_result.query') ?? 'Bonjour, vous avez du gaz R410 disponible ?' }}" placeholder="Ex: Dispo disjoncteur 32A à Akpakpa ?" class="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-tealbrand" required>
-                <button type="submit" class="px-4 py-2 rounded-lg bg-tealbrand hover:bg-teal-800 text-white text-sm font-medium whitespace-nowrap">
-                    Envoyer au Bot
-                </button>
-            </form>
-
-            <div class="flex flex-wrap gap-1.5 text-xs">
-                @foreach(['Est-ce que vous avez du gaz R410 ?', 'Dispo disjoncteur 32A Akpakpa', 'Tube multicouche 20', '!catalogue', '!zones'] as $sample)
-                    <button type="button" onclick="document.querySelector('input[name=message]').value = @js($sample)" class="px-2.5 py-1 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 transition">
-                        {{ $sample }}
-                    </button>
-                @endforeach
-            </div>
-
-            @if(session('sim_result'))
-                <div class="rounded-xl bg-[#e5ddd5] p-4 border border-slate-200 space-y-2">
-                    <div class="flex items-center justify-between text-[11px] text-slate-600">
-                        <span>Simulation client</span>
-                    </div>
-                    <div class="flex justify-end">
-                        <div class="bg-[#dcf8c6] text-slate-900 text-sm px-3.5 py-2 rounded-lg max-w-md shadow-sm">
-                            {{ session('sim_result.query') }}
-                        </div>
-                    </div>
-                    <div class="flex justify-start">
-                        <div class="bg-white text-slate-900 text-sm px-3.5 py-2.5 rounded-lg max-w-xl shadow-sm whitespace-pre-line font-sans leading-relaxed">{{ session('sim_result.reply') }}</div>
-                    </div>
+            @if($lastPing)
+                <div class="aide" style="margin: 0;">
+                    Auto-Ping : {{ \Carbon\Carbon::parse($lastPing['ran_at'])->diffForHumans() }} ·
+                    <strong>{{ $lastPing['ok'] ? 'Opérationnel' : 'Hors ligne' }}</strong>
                 </div>
             @endif
         </div>
     </div>
 
-    <!-- Recent Inquiries + Low Stock -->
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
-            <div class="flex items-center justify-between mb-3">
-                <h2 class="font-semibold text-navy">Dernières demandes clients</h2>
-                <a href="{{ route('inquiries.index') }}" class="text-xs text-tealbrand hover:underline">Tout voir</a>
-            </div>
-            <div class="divide-y divide-slate-100">
-                @forelse($recentInquiries as $inq)
-                    <div class="py-2.5 text-sm">
-                        <div class="flex items-center justify-between text-xs text-slate-500">
-                            <span class="font-mono">{{ $inq->phone_wa }} {{ $inq->sender_name ? "({$inq->sender_name})" : '' }}</span>
-                            <span>{{ $inq->created_at->diffForHumans() }} · {{ $inq->response_time_ms }}ms</span>
-                        </div>
-                        <div class="font-medium text-slate-800 mt-0.5">{{ $inq->query_text }}</div>
-                        <div class="text-xs text-slate-500 mt-0.5">
-                            {{ $inq->matched_count }} produit(s) trouvé(s)
-                            {{ $inq->detected_zone ? "· Zone: {$inq->detected_zone}" : '' }}
-                        </div>
-                    </div>
-                @empty
-                    <p class="text-sm text-slate-500 py-4 text-center">Aucune demande enregistrée pour l'instant.</p>
-                @endforelse
-            </div>
+    <!-- Simulateur IA -->
+    <div class="carte pile">
+        <div>
+            <h3>Simulateur de Discussion IA</h3>
+            <p class="aide">Teste un modèle de personnalité (PDG, Romantique ou personnalisé) directement ici.</p>
         </div>
 
-        <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
-            <div class="flex items-center justify-between mb-3">
-                <h2 class="font-semibold text-navy">Ruptures & Seuils critiques</h2>
-                <a href="{{ route('products.index') }}" class="text-xs text-tealbrand hover:underline">Gérer le stock</a>
+        <form method="POST" action="{{ route('simulate') }}" class="pile-sm">
+            @csrf
+            <div class="grille-2" style="gap: 10px;">
+                <input type="text" name="phone" value="{{ session('sim_result.phone') ?? '22997000099' }}" placeholder="Numéro">
+                <select name="mode">
+                    <option value="">Auto (selon contact)</option>
+                    @foreach($personalities as $p)
+                        <option value="{{ $p->slug }}" {{ session('sim_result.mode') === $p->slug ? 'selected' : '' }}>{{ $p->name }}</option>
+                    @endforeach
+                </select>
             </div>
-            <div class="divide-y divide-slate-100">
-                @forelse($lowStockProducts as $prod)
-                    <div class="py-2.5 flex items-center justify-between gap-3 text-sm">
-                        <div>
-                            <div class="font-medium text-slate-900">{{ $prod->name }}</div>
-                            <div class="text-xs text-slate-500">{{ $prod->sku }} · {{ $prod->wholesaler?->sector_zone }}</div>
-                        </div>
-                        <div class="flex items-center gap-2">
-                            <span class="px-2 py-0.5 rounded-full text-xs font-semibold tabular-nums {{ $prod->stock_qty === 0 ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800' }}">
-                                {{ $prod->stock_qty }} {{ $prod->unit }}
+            <div class="ligne">
+                <input type="text" name="message" value="{{ session('sim_result.query') ?? 'Salut, tu fais quoi ?' }}" placeholder="Message à tester..." style="flex: 1;" required>
+                <button type="submit" class="btn btn-principal btn-mini">Tester</button>
+            </div>
+        </form>
+
+        <div class="filtres">
+            @foreach(['Tu es qui ?', 'Tu fais quoi ?', 'Tu me manques', 'Envoie ton numéro Moov ?', 'Propose un sujet'] as $sample)
+                <button type="button" onclick="document.querySelector('input[name=message]').value = @js($sample)" class="filtre-puce" style="cursor: pointer;">
+                    {{ $sample }}
+                </button>
+            @endforeach
+        </div>
+
+        @if(session('sim_result'))
+            @php $sim = session('sim_result'); @endphp
+            <div class="groupe" style="background: var(--fond);">
+                <div class="aide" style="margin: 0;">
+                    Mode : <strong>{{ $sim['mode'] }}</strong> · Provider : {{ $sim['provider'] ?? '—' }} ({{ $sim['model'] ?? '—' }})
+                </div>
+                <div style="white-space: pre-line; font-weight: 700;">{{ $sim['reply'] }}</div>
+            </div>
+        @endif
+    </div>
+</div>
+
+<!-- Quick Switches -->
+<div class="carte pile">
+    <div class="ligne-entre">
+        <div>
+            <h3>Modules du Bot (Temps Réel)</h3>
+            <p class="aide">Synchronisés en base de données et avec la passerelle Baileys.</p>
+        </div>
+        <span class="pastille mono">Préfixe : {{ $botConfig['prefix'] }}</span>
+    </div>
+
+    <form method="POST" action="{{ route('toggles.update') }}" class="pile">
+        @csrf
+        <div class="grille-2" style="gap: 12px;">
+            @php
+                $toggles = [
+                    ['capture_all_vv', 'captureAllVV', 'Capture auto Vue Unique', 'Transfère toute Vue Unique en DM + Cloudinary'],
+                    ['anti_delete_enabled', 'antiDeleteEnabled', 'Anti-Delete (Messages)', 'Récupère les messages supprimés'],
+                    ['anti_delete_status_enabled', 'antiDeleteStatusEnabled', 'Anti-Delete (Statuts)', 'Récupère les statuts supprimés'],
+                    ['ai_auto_reply', 'aiAutoReply', 'Chatbot IA Auto (DM)', 'Répond selon la personnalité du contact'],
+                    ['ai_respond_to_groups', 'aiRespondToGroups', 'IA dans TOUS les groupes', 'Sinon seuls les groupes !aigroup répondent'],
+                    ['anti_spam_enabled', 'antiSpamEnabled', 'Anti-Spam Groupe', 'Verrouille le groupe si flood'],
+                    ['enable_human_delays', 'enableHumanDelays', 'Délais humains anti-ban', 'Simule frappe et cadence humaine'],
+                    ['allow_self_response', 'allowSelfResponse', 'Auto-réponse commandes', 'Permet de tester avec ton propre compte'],
+                ];
+            @endphp
+
+            @foreach($toggles as [$formKey, $cfgKey, $label, $desc])
+                <label class="inter-label">
+                    <div>
+                        <div style="font-weight: 700; font-size: 0.92rem;">{{ $label }}</div>
+                        <div class="aide" style="margin: 0;">{{ $desc }}</div>
+                    </div>
+                    <input type="checkbox" name="{{ $formKey }}" value="1" class="inter-check" {{ !empty($botConfig[$cfgKey]) ? 'checked' : '' }}>
+                </label>
+            @endforeach
+        </div>
+
+        <div style="display: flex; justify-content: flex-end;">
+            <button type="submit" class="btn btn-principal">Enregistrer &amp; Synchroniser</button>
+        </div>
+    </form>
+</div>
+
+<!-- Activité récente + Commandes -->
+<div class="grille-2" style="align-items: start;">
+    <div class="carte pile">
+        <div class="ligne-entre">
+            <h3>Activité récente</h3>
+            <a href="{{ route('events.index') }}" class="aide">Tout voir</a>
+        </div>
+        <div class="pile-sm">
+            @forelse($recentEvents as $ev)
+                <div class="rang">
+                    <div class="pile-sm" style="min-width: 0; flex: 1;">
+                        <div class="ligne" style="font-size: 0.8rem;">
+                            <span class="pastille {{ $ev->event_type === 'anti_delete' ? 'pastille-braise' : ($ev->event_type === 'view_once' ? 'pastille-prevu' : 'pastille-ok') }}">
+                                {{ $ev->event_type }}
                             </span>
-                            <form method="POST" action="{{ route('products.adjust', $prod) }}">
-                                @csrf
-                                <input type="hidden" name="delta" value="5">
-                                <input type="hidden" name="reason" value="Réapprovisionnement rapide (+5)">
-                                <button type="submit" class="px-2 py-1 text-xs rounded bg-emerald-600 hover:bg-emerald-700 text-white">+5</button>
-                            </form>
+                            <strong>{{ $ev->sender_name ?: ('+' . $ev->sender_phone) }}</strong>
+                            <span class="aide" style="margin: 0;">{{ $ev->created_at->diffForHumans() }}</span>
+                        </div>
+                        <div class="aide" style="margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                            {{ $ev->content ?: ($ev->media_type ? "[Média: {$ev->media_type}]" : '·') }}
                         </div>
                     </div>
-                @empty
-                    <p class="text-sm text-slate-500 py-4 text-center">Tous les stocks sont au-dessus du seuil d'alerte.</p>
-                @endforelse
-            </div>
+                </div>
+            @empty
+                <p class="aide">Aucune capture ou discussion enregistrée.</p>
+            @endforelse
         </div>
     </div>
+
+    <div class="carte pile">
+        <h3>Commandes WhatsApp clés</h3>
+        <div class="pile-sm aide" style="margin: 0;">
+            <div><code class="mono">!vv</code> / <code class="mono">!vv2</code> : décoder une Vue Unique</div>
+            <div><code class="mono">!vv on|off</code> / <code class="mono">!sendvv</code> : capture auto &amp; envoi VU</div>
+            <div><code class="mono">!antidelete</code> / <code class="mono">!deleted</code> : récupération suppressions</div>
+            <div><code class="mono">!chatbot on|off</code> / <code class="mono">!ai &lt;q&gt;</code> : discussion IA</div>
+            <div><code class="mono">!aigroup add|remove|list</code> : autoriser un groupe pour l'IA</div>
+            <div><code class="mono">!romantique</code> / <code class="mono">!whitelist</code> / <code class="mono">!blacklist</code></div>
+            <div><code class="mono">!planmsg</code> / <code class="mono">!planstatus</code> / <code class="mono">!planlist</code></div>
+        </div>
+    </div>
+</div>
+
+<!-- Stockage Médias Cloudinary -->
+<div class="carte pile">
+    <div class="ligne-entre">
+        <div>
+            <h3>Stockage Médias · Cloudinary (Images &amp; Vidéos)</h3>
+            <p class="aide">Stocke automatiquement les vues uniques et médias récupérés sur Cloudinary pour lecture directe sur la page web.</p>
+        </div>
+        <div class="ligne">
+            <span class="pastille {{ !empty($cloudinaryStatus['configured']) ? 'pastille-ok' : 'pastille-eclat' }}">
+                {{ !empty($cloudinaryStatus['configured']) ? 'Cloudinary Actif' : 'À configurer' }}
+            </span>
+            <form method="POST" action="{{ route('cloudinary.test') }}">
+                @csrf
+                <button type="submit" class="btn btn-discret btn-mini">Tester Cloudinary</button>
+            </form>
+        </div>
+    </div>
+
+    <form method="POST" action="{{ route('cloudinary.save') }}" class="pile-sm">
+        @csrf
+        <div>
+            <label class="champ-nom">CLOUDINARY_URL (option rapide tout-en-un)</label>
+            <input type="text" name="cloudinary_url" value="" placeholder="cloudinary://api_key:api_secret@cloud_name">
+        </div>
+        <div class="grille-2" style="gap: 10px;">
+            <div>
+                <label class="champ-nom">Cloud Name</label>
+                <input type="text" name="cloudinary_cloud_name" value="{{ $cloudinaryStatus['cloud_name'] }}" placeholder="ex: dxyz123abc">
+            </div>
+            <div>
+                <label class="champ-nom">API Key</label>
+                <input type="text" name="cloudinary_api_key" value="{{ $cloudinaryStatus['api_key'] ?? '' }}" placeholder="API Key Cloudinary">
+            </div>
+            <div>
+                <label class="champ-nom">API Secret</label>
+                <input type="password" name="cloudinary_api_secret" value="" placeholder="Laisser vide pour conserver l'actuel">
+            </div>
+            <div>
+                <label class="champ-nom">Dossier Cloudinary</label>
+                <input type="text" name="cloudinary_folder" value="{{ $cloudinaryStatus['folder'] }}" placeholder="j4y3-bot">
+            </div>
+        </div>
+        <div style="display: flex; justify-content: flex-end;">
+            <button type="submit" class="btn btn-principal btn-mini">Enregistrer Cloudinary</button>
+        </div>
+    </form>
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
@@ -205,23 +286,21 @@
         const container = document.getElementById('wa-qr-container');
         const target = document.getElementById('wa-qrcode');
         if (!qrString) {
-            container.classList.add('hidden');
+            container.hidden = true;
             target.innerHTML = '';
             return;
         }
-        container.classList.remove('hidden');
+        container.hidden = false;
         target.innerHTML = '';
         new QRCode(target, {
             text: qrString,
-            width: 240,
-            height: 240,
+            width: 220,
+            height: 220,
             correctLevel: QRCode.CorrectLevel.L
         });
     }
 
-    if (lastQrCode) {
-        drawQrCode(lastQrCode);
-    }
+    if (lastQrCode) drawQrCode(lastQrCode);
 
     setInterval(async () => {
         try {
@@ -230,36 +309,36 @@
             const data = await res.json();
 
             const badge = document.getElementById('wa-badge');
-            badge.textContent = data.status === 'connected' ? 'CONNECTÉ' : (data.status === 'qr_ready' ? 'QR PRÊT' : 'DÉCONNECTÉ');
-            badge.className = 'px-2.5 py-0.5 rounded-full text-xs font-semibold ' + (
-                data.status === 'connected' ? 'bg-emerald-100 text-emerald-800' :
-                data.status === 'qr_ready' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-700'
+            badge.textContent = data.status === 'connected' ? 'Connecté' : (data.status === 'qr_ready' ? 'QR Prêt' : 'Déconnecté');
+            badge.className = 'pastille ' + (
+                data.status === 'connected' ? 'pastille-ok' :
+                data.status === 'qr_ready' ? 'pastille-eclat' : ''
             );
 
             const connBox = document.getElementById('wa-connected-info');
             const discBox = document.getElementById('wa-disconnected-info');
 
             if (data.status === 'connected') {
-                connBox.classList.remove('hidden');
-                discBox.classList.add('hidden');
+                connBox.hidden = false;
+                discBox.hidden = true;
                 document.getElementById('wa-phone').textContent = data.connected_phone || '—';
                 document.getElementById('wa-heartbeat').textContent = data.last_heartbeat_at ? new Date(data.last_heartbeat_at).toLocaleTimeString() : '—';
                 drawQrCode(null);
                 lastQrCode = null;
             } else if (data.qr_code) {
-                connBox.classList.add('hidden');
-                discBox.classList.add('hidden');
+                connBox.hidden = true;
+                discBox.hidden = true;
                 if (data.qr_code !== lastQrCode) {
                     lastQrCode = data.qr_code;
                     drawQrCode(data.qr_code);
                 }
             } else {
-                connBox.classList.add('hidden');
-                discBox.classList.remove('hidden');
+                connBox.hidden = true;
+                discBox.hidden = false;
                 drawQrCode(null);
                 lastQrCode = null;
             }
         } catch (e) {}
-    }, 2000);
+    }, 2500);
 </script>
 @endsection

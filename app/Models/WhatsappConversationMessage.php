@@ -8,6 +8,7 @@ class WhatsappConversationMessage extends Model
 {
     protected $fillable = [
         'phone_wa',
+        'mode',
         'role',
         'content',
     ];

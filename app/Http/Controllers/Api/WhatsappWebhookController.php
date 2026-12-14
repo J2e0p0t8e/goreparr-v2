@@ -5,28 +5,75 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\WhatsappAuthState;
 use App\Models\WhatsappBotStatus;
-use App\Services\StockBotService;
+use App\Models\WhatsappChatMessage;
+use App\Services\BotAiService;
+use App\Services\CloudinaryService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 
 class WhatsappWebhookController extends Controller
 {
-    public function incoming(Request $request, StockBotService $botService): JsonResponse
+    public function incoming(Request $request, BotAiService $aiService): JsonResponse
     {
         $validated = $request->validate([
             'from' => ['required', 'string', 'max:100'],
             'message' => ['required', 'string', 'max:4000'],
             'sender_name' => ['nullable', 'string', 'max:120'],
+            'mode' => ['nullable', 'string', 'max:60'],
+            'force' => ['nullable', 'boolean'],
+            'is_group' => ['nullable', 'boolean'],
+            'group_jid' => ['nullable', 'string', 'max:140'],
+            'group_subject' => ['nullable', 'string', 'max:160'],
+            'is_mentioned' => ['nullable', 'boolean'],
+            'recent_group_context' => ['nullable', 'array', 'max:12'],
+            'recent_group_context.*' => ['string', 'max:500'],
         ]);
 
-        $result = $botService->handleIncomingMessage(
+        $force = (bool) ($validated['force'] ?? false);
+        $isGroup = (bool) ($validated['is_group'] ?? false);
+
+        if (!$force) {
+            $allowed = $isGroup
+                ? $aiService->shouldAutoReplyInGroup((string) ($validated['group_jid'] ?? ''), $validated['from'])
+                : $aiService->shouldAutoReply($validated['from']);
+
+            if (!$allowed) {
+                return response()->json([
+                    'handled' => false,
+                    'reply' => null,
+                    'reason' => 'auto_reply_disabled_or_filtered',
+                ]);
+            }
+        }
+
+        $result = $aiService->generateReply(
             $validated['from'],
             $validated['message'],
-            $validated['sender_name'] ?? null
+            $validated['mode'] ?? null,
+            $validated['sender_name'] ?? null,
+            persist: true,
+            context: [
+                'is_group' => $isGroup,
+                'group_jid' => $validated['group_jid'] ?? null,
+                'group_subject' => $validated['group_subject'] ?? null,
+                'is_mentioned' => (bool) ($validated['is_mentioned'] ?? false),
+                'recent_group_context' => $validated['recent_group_context'] ?? [],
+            ]
         );
 
-        return response()->json($result);
+        return response()->json([
+            'handled' => $result['ok'] && !($result['skipped'] ?? false),
+            'skipped' => (bool) ($result['skipped'] ?? false),
+            'reply' => $result['reply'],
+            'mode' => $result['mode'],
+            'provider' => $result['provider'],
+            'model' => $result['model'],
+            'typing_delay_ms' => $result['typing_delay_ms'],
+            'error' => $result['error'],
+        ]);
     }
 
     public function updateStatus(Request $request): JsonResponse
@@ -142,5 +189,101 @@ class WhatsappWebhookController extends Controller
         });
 
         return response()->json(['ok' => true]);
+    }
+
+    public function storeChatMessage(Request $request, CloudinaryService $cloudinary): JsonResponse
+    {
+        $validated = $request->validate([
+            'chat_jid' => ['required', 'string', 'max:160'],
+            'chat_name' => ['nullable', 'string', 'max:160'],
+            'sender_phone' => ['nullable', 'string', 'max:80'],
+            'sender_name' => ['nullable', 'string', 'max:120'],
+            'is_group' => ['nullable', 'boolean'],
+            'direction' => ['nullable', 'string', 'in:in,out'],
+            'message_type' => ['nullable', 'string', 'max:30'],
+            'is_view_once' => ['nullable', 'boolean'],
+            'body' => ['nullable', 'string', 'max:10000'],
+            'media_url' => ['nullable', 'string', 'max:600'],
+            'media_base64' => ['nullable', 'string'],
+            'media_mime' => ['nullable', 'string', 'max:100'],
+            'wa_message_id' => ['nullable', 'string', 'max:140'],
+        ]);
+
+        if (!empty($validated['wa_message_id'])) {
+            $existing = WhatsappChatMessage::where('chat_jid', $validated['chat_jid'])
+                ->where('wa_message_id', $validated['wa_message_id'])
+                ->first();
+            if ($existing) {
+                return response()->json(['ok' => true, 'id' => $existing->id, 'deduplicated' => true]);
+            }
+        }
+
+        $mediaUrl = $validated['media_url'] ?? null;
+        $mediaPath = null;
+        $publicId = null;
+        $resourceType = null;
+
+        if (!$mediaUrl && !empty($validated['media_base64'])) {
+            $binary = base64_decode($validated['media_base64'], true);
+            if ($binary !== false && strlen($binary) > 0 && strlen($binary) <= 16 * 1024 * 1024) {
+                $mime = strtolower((string) ($validated['media_mime'] ?? ''));
+                $ext = str_contains($mime, 'png') ? 'png'
+                    : (str_contains($mime, 'webp') ? 'webp'
+                    : (str_contains($mime, 'mp4') ? 'mp4'
+                    : (str_contains($mime, 'ogg') ? 'ogg'
+                    : (str_contains($mime, 'mp3') || str_contains($mime, 'mpeg') ? 'mp3'
+                    : (match ($validated['message_type'] ?? 'text') {
+                        'video', 'ptv' => 'mp4',
+                        'audio' => 'ogg',
+                        'sticker' => 'webp',
+                        'image' => 'jpg',
+                        default => 'bin',
+                    })))));
+                $shortName = Str::uuid() . '.' . $ext;
+
+                if ($cloudinary->isConfigured()) {
+                    $uploaded = $cloudinary->uploadBinary($binary, $shortName, 'chat');
+                    if ($uploaded['ok'] && $uploaded['url']) {
+                        $mediaUrl = $uploaded['url'];
+                        $publicId = $uploaded['public_id'];
+                        $resourceType = $uploaded['resource_type'];
+                    }
+                }
+
+                if ($mediaUrl === null && strlen($binary) <= 3 * 1024 * 1024) {
+                    $filename = 'captures/chat/' . now()->format('Y-m-d') . '/' . $shortName;
+                    Storage::disk('local')->put($filename, $binary);
+                    $mediaPath = $filename;
+                }
+            }
+        }
+
+        $direction = $validated['direction'] ?? 'in';
+
+        $msg = WhatsappChatMessage::create([
+            'chat_jid' => $validated['chat_jid'],
+            'chat_name' => $validated['chat_name'] ?? null,
+            'sender_phone' => $validated['sender_phone'] ?? null,
+            'sender_name' => $validated['sender_name'] ?? null,
+            'is_group' => (bool) ($validated['is_group'] ?? str_ends_with($validated['chat_jid'], '@g.us')),
+            'direction' => $direction,
+            'message_type' => $validated['message_type'] ?? 'text',
+            'is_view_once' => (bool) ($validated['is_view_once'] ?? false),
+            'body' => $validated['body'] ?? null,
+            'media_url' => $mediaUrl,
+            'media_path' => $mediaPath,
+            'media_mime' => $validated['media_mime'] ?? null,
+            'cloudinary_public_id' => $publicId,
+            'cloudinary_resource_type' => $resourceType,
+            'wa_message_id' => $validated['wa_message_id'] ?? null,
+            'is_read' => $direction === 'out',
+            'sent_at' => now(),
+        ]);
+
+        return response()->json([
+            'ok' => true,
+            'id' => $msg->id,
+            'media_url' => $mediaUrl,
+        ], 201);
     }
 }

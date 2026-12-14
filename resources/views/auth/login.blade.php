@@ -3,55 +3,59 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Connexion — GoRéparr V2</title>
-    <script src="https://cdn.tailwindcss.com"></script>
+    <meta name="robots" content="noindex, nofollow">
+    <meta name="referrer" content="no-referrer">
+    <title>Panneau · J4Y3</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="preload" href="/fonts/Taillade-Regular.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="/fonts/Taillade-Bold.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="/css/j4y3-charte.css">
+    <script>
+        (function () {
+            const saved = localStorage.getItem('j4y3-theme');
+            if (saved === 'clair' || saved === 'sombre') {
+                document.documentElement.setAttribute('data-theme', saved);
+            }
+        })();
+    </script>
 </head>
-<body class="bg-[#0B253A] min-h-screen flex items-center justify-center p-4 antialiased">
-    <div class="w-full max-w-md bg-white rounded-2xl shadow-xl border border-slate-200 p-8 space-y-6">
-        <div class="text-center space-y-2">
-            <div class="inline-flex w-12 h-12 rounded-xl bg-[#0D7A6F] text-white font-extrabold text-lg items-center justify-center shadow">
-                GR
+<body>
+    <header class="tete">
+        <div class="marque">
+            <img src="/favicon.svg" alt="J" class="logo-j">
+            <div>
+                <h1><i class="lame"></i>Panneau</h1>
+                <p class="sous">Espace privé · Messagerie, Vues Uniques, Anti-Delete &amp; IA</p>
             </div>
-            <h1 class="text-xl font-bold text-[#0B253A]">GoRéparr V2 — Tour de Contrôle</h1>
-            <p class="text-xs text-slate-500">Accès protégé · Gestion de Stock &amp; Bot WhatsApp</p>
+        </div>
+    </header>
+
+    <form method="POST" action="{{ route('login.submit') }}" class="carte connexion pile">
+        @csrf
+        <div>
+            <label for="password" class="champ-nom">Mot de passe</label>
+            <input
+                id="password"
+                type="password"
+                name="password"
+                required
+                autofocus
+                autocomplete="current-password"
+                placeholder="Mot de passe d'accès"
+            >
         </div>
 
         @if(session('success'))
-            <div class="rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 px-3.5 py-2.5 text-xs">
-                {{ session('success') }}
-            </div>
+            <div class="alerte alerte-ok">{{ session('success') }}</div>
         @endif
 
         @if($errors->any())
-            <div class="rounded-lg bg-rose-50 border border-rose-200 text-rose-900 px-3.5 py-2.5 text-xs">
-                {{ $errors->first() }}
-            </div>
+            <div class="alerte alerte-err">{{ $errors->first() }}</div>
         @endif
 
-        <form method="POST" action="{{ route('login.submit') }}" class="space-y-4">
-            @csrf
-            <div>
-                <label for="password" class="block text-xs font-semibold text-slate-700 mb-1.5">
-                    Mot de passe administrateur
-                </label>
-                <input
-                    id="password"
-                    type="password"
-                    name="password"
-                    required
-                    autofocus
-                    autocomplete="current-password"
-                    placeholder="Entrez le mot de passe d'accès"
-                    class="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#0D7A6F]"
-                >
-            </div>
-            <button
-                type="submit"
-                class="w-full py-2.5 px-4 rounded-lg bg-[#0D7A6F] hover:bg-teal-800 text-white font-semibold text-sm shadow-sm transition"
-            >
-                Accéder au tableau de bord
-            </button>
-        </form>
-    </div>
+        <button type="submit" class="btn btn-principal" style="width: 100%; min-height: 48px;">
+            Entrer
+        </button>
+    </form>
 </body>
 </html>

@@ -10,7 +10,7 @@ class RequireAdminPassword
 {
     public function handle(Request $request, Closure $next): Response
     {
-        if ($request->session()->get('goreparr_authenticated') === true) {
+        if ($request->session()->get('bot_authenticated') === true) {
             return $next($request);
         }
 

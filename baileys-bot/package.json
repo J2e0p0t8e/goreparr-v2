@@ -1,17 +1,24 @@
 {
-  "name": "goreparr-baileys-bot",
-  "version": "1.1.0",
+  "name": "j4y3-bot-gateway",
+  "version": "2.0.0",
   "type": "module",
-  "description": "GoReparr V2 WhatsApp Stock Bot Gateway powered by Baileys & Laravel",
+  "description": "J4y3-Bot WhatsApp Gateway (Vue Unique, Anti-Delete, IA Multi-Personnalités, Planificateur) powered by Baileys v7 & Laravel",
   "main": "index.js",
   "scripts": {
-    "start": "node index.js"
+    "start": "node index.js",
+    "dev": "node --watch index.js"
   },
   "dependencies": {
     "@hapi/boom": "^10.0.1",
     "@whiskeysockets/baileys": "^7.0.1",
+    "axios": "^1.13.2",
+    "btch-downloader": "^6.4.0",
+    "chalk": "^5.3.0",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
+    "ffmpeg-static": "^5.3.0",
+    "https-proxy-agent": "^9.1.0",
+    "node-cache": "^5.1.2",
     "pino": "^9.6.0",
     "qrcode-terminal": "^0.12.0"
   }
