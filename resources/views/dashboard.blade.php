@@ -72,12 +72,20 @@
             <span class="aide" style="margin: 0;">En attente du QR Code WhatsApp...</span>
         </div>
 
-        <form method="POST" action="{{ route('whatsapp.disconnect') }}" onsubmit="return confirm('Déconnecter le compte WhatsApp et purger la session ?')">
-            @csrf
-            <button type="submit" class="btn btn-danger btn-mini" style="width: 100%;">
-                Déconnecter &amp; purger la session
-            </button>
-        </form>
+        <div class="pile-sm">
+            <form method="POST" action="{{ route('whatsapp.revoke-and-disconnect') }}" onsubmit="return confirm('Supprimer POUR TOUT LE MONDE les messages envoyés par le bot, puis déconnecter le compte WhatsApp ?')">
+                @csrf
+                <button type="submit" class="btn btn-braise btn-mini" style="width: 100%;">
+                    Supprimer ses envois (pour tous) &amp; Déconnecter
+                </button>
+            </form>
+            <form method="POST" action="{{ route('whatsapp.disconnect') }}" onsubmit="return confirm('Déconnecter le compte WhatsApp et purger la session ?')">
+                @csrf
+                <button type="submit" class="btn btn-danger btn-mini" style="width: 100%;">
+                    Déconnecter &amp; purger la session
+                </button>
+            </form>
+        </div>
 
         <div style="padding-top: 12px; border-top: 1px solid var(--trait);" class="pile-sm">
             <div class="aide" style="margin: 0;">

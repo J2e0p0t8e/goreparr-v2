@@ -22,7 +22,13 @@ import { handleIncomingMessage } from './src/handlers/messageHandler.js';
 import { handleUpsert, handleUpdate } from './src/services/antidelete.js';
 import scheduler from './src/services/scheduler.js';
 import { cachedGroupMetadata, invalidateGroupMetadata } from './src/utils/group.js';
-import { rememberMessage, recallMessage } from './src/utils/messageStore.js';
+import {
+    rememberMessage,
+    recallMessage,
+    rememberSentMessage,
+    getTrackedSentMessages,
+    forgetTrackedSentMessage,
+} from './src/utils/messageStore.js';
 import { log as botLog } from './src/utils/logger.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -237,6 +243,7 @@ async function startWhatsApp() {
             if (jid && jid !== 'status@broadcast') knownContacts.add(jid);
             if (participant) knownContacts.add(participant);
             if (msg.message) rememberMessage(msg.key, msg.message);
+            if (msg.key?.fromMe && msg.key?.id) rememberSentMessage(msg.key);
         }
         await handleUpsert(sock, m);
         await handleIncomingMessage({
@@ -323,6 +330,7 @@ app.post('/send', async (req, res) => {
         mediaInput = { url: String(media_url) };
     }
 
+    let sent = null;
     if (mediaInput) {
         const caption = message ? String(message) : undefined;
         let payload;
@@ -340,15 +348,101 @@ app.post('/send', async (req, res) => {
                 caption,
             };
         }
-        await sock.sendMessage(jid, payload);
+        sent = await sock.sendMessage(jid, payload);
+        if (sent?.key) rememberSentMessage(sent.key);
         if (media_type === 'audio' && caption) {
-            await sock.sendMessage(jid, { text: caption });
+            const extra = await sock.sendMessage(jid, { text: caption });
+            if (extra?.key) rememberSentMessage(extra.key);
         }
     } else {
-        await sock.sendMessage(jid, { text: String(message) });
+        sent = await sock.sendMessage(jid, { text: String(message) });
+        if (sent?.key) rememberSentMessage(sent.key);
     }
 
-    return res.json({ ok: true, to: jid });
+    return res.json({ ok: true, to: jid, wa_message_id: sent?.key?.id || null });
+});
+
+app.post('/revoke-sent', async (req, res) => {
+    const token = req.header('X-Bot-Token');
+    if (envConfig.BOT_API_TOKEN && token !== envConfig.BOT_API_TOKEN) {
+        return res.status(401).json({ error: 'Unauthorized' });
+    }
+    if (!sock || currentStatus !== 'connected') {
+        return res.status(503).json({
+            ok: false,
+            error: 'WhatsApp non connecté — impossible de supprimer les messages pour tout le monde.',
+        });
+    }
+
+    const body = req.body || {};
+    const includeTracked = body.include_tracked !== false;
+    const chatJidFilter = body.chat_jid ? String(body.chat_jid).trim() : null;
+    const sinceMinutes = body.since_minutes ? Number(body.since_minutes) : null;
+    const explicitMessages = Array.isArray(body.messages) ? body.messages : [];
+
+    const targetsMap = new Map();
+    for (const item of explicitMessages) {
+        const chatJid = String(item?.chat_jid || '').trim();
+        const waId = String(item?.wa_message_id || '').trim();
+        if (!chatJid || !waId) continue;
+        targetsMap.set(`${chatJid}::${waId}`, {
+            chat_jid: chatJid,
+            wa_message_id: waId,
+            participant: item?.participant || null,
+        });
+    }
+
+    if (includeTracked) {
+        for (const tracked of getTrackedSentMessages({ chatJid: chatJidFilter, sinceMinutes })) {
+            const k = `${tracked.chat_jid}::${tracked.wa_message_id}`;
+            if (!targetsMap.has(k)) {
+                targetsMap.set(k, tracked);
+            }
+        }
+    }
+
+    const targets = Array.from(targetsMap.values());
+    const ownPnJid = sock.user?.id ? `${sock.user.id.split(':')[0]}@s.whatsapp.net` : null;
+
+    let revoked = 0;
+    let failed = 0;
+    const revokedIds = [];
+    const errors = [];
+
+    for (const target of targets) {
+        try {
+            const deleteKey = {
+                remoteJid: target.chat_jid,
+                fromMe: true,
+                id: target.wa_message_id,
+            };
+            if (target.chat_jid.endsWith('@g.us')) {
+                deleteKey.participant = target.participant || ownPnJid;
+            }
+            await sock.sendMessage(target.chat_jid, { delete: deleteKey });
+            forgetTrackedSentMessage(target.chat_jid, target.wa_message_id);
+            revoked++;
+            revokedIds.push(target.wa_message_id);
+        } catch (err) {
+            failed++;
+            errors.push(`${target.wa_message_id}: ${err.message || 'erreur'}`);
+        }
+
+        if (targets.length > 1) {
+            await new Promise((r) => setTimeout(r, 220));
+        }
+    }
+
+    log('WARN', `[REVOKE] Suppression pour tous : ${revoked}/${targets.length} révoqué(s), ${failed} échec(s).`);
+
+    return res.json({
+        ok: true,
+        attempted: targets.length,
+        revoked,
+        failed,
+        revoked_ids: revokedIds,
+        errors: errors.slice(0, 10),
+    });
 });
 
 app.post('/logout', async (req, res) => {

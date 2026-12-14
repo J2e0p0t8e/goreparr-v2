@@ -170,6 +170,8 @@ class ChatController extends Controller
         $baileysUrl = (string) config('bot.baileys_url');
         $token = (string) config('bot.bot_api_token');
 
+        $sentWaMessageId = null;
+
         try {
             $payload = [
                 'to' => $chatJid,
@@ -196,6 +198,8 @@ class ChatController extends Controller
 
                 return $this->sendErrorResponse($request, "Envoi impossible : {$err}");
             }
+
+            $sentWaMessageId = $res->json('wa_message_id');
         } catch (Throwable $e) {
             return $this->sendErrorResponse($request, 'Passerelle WhatsApp inaccessible : ' . $e->getMessage());
         }
@@ -206,6 +210,7 @@ class ChatController extends Controller
             ->value('chat_name');
 
         $record = WhatsappChatMessage::create([
+            'wa_message_id' => $sentWaMessageId,
             'chat_jid' => $chatJid,
             'chat_name' => trim((string) ($validated['chat_name'] ?? '')) ?: $existingName,
             'sender_phone' => preg_replace('/\D+/', '', (string) config('bot.owner_number', '')) ?: null,
@@ -304,6 +309,76 @@ class ChatController extends Controller
         WhatsappChatMessage::where('chat_jid', $chatJid)->delete();
 
         return redirect()->route('messages.index')->with('success', 'Conversation supprimée.');
+    }
+
+    /**
+     * Supprime pour tout le monde sur WhatsApp les messages envoyés par le bot/compte.
+     */
+    public function revokeSent(Request $request): RedirectResponse
+    {
+        $chatJid = trim((string) $request->input('chat_jid', ''));
+        $messageId = (int) $request->input('message_id', 0);
+        $sinceMinutes = (int) $request->input('since_minutes', 0);
+
+        $query = WhatsappChatMessage::where('direction', 'out')
+            ->whereNotNull('wa_message_id')
+            ->where('wa_message_id', '!=', '')
+            ->where(function ($q) {
+                $q->whereNull('body')->orWhere('body', '!=', '[Supprimé pour tout le monde]');
+            });
+
+        if ($messageId > 0) {
+            $query->where('id', $messageId);
+        } elseif ($chatJid !== '') {
+            $query->where('chat_jid', $chatJid);
+        }
+        if ($sinceMinutes > 0) {
+            $query->where('created_at', '>=', now()->subMinutes($sinceMinutes));
+        }
+
+        $rows = $query->latest('id')->limit(200)->get();
+        $targets = $rows->map(fn (WhatsappChatMessage $m) => [
+            'chat_jid' => $m->chat_jid,
+            'wa_message_id' => $m->wa_message_id,
+        ])->values()->all();
+
+        $baileysUrl = (string) config('bot.baileys_url');
+        $token = (string) config('bot.bot_api_token');
+
+        try {
+            $res = Http::timeout(45)
+                ->withHeaders(['X-Bot-Token' => $token])
+                ->acceptJson()
+                ->post($baileysUrl . '/revoke-sent', [
+                    'messages' => $targets,
+                    'include_tracked' => $messageId === 0,
+                    'chat_jid' => $chatJid !== '' ? $chatJid : null,
+                    'since_minutes' => $sinceMinutes > 0 ? $sinceMinutes : null,
+                ]);
+
+            if (!$res->successful()) {
+                $err = (string) ($res->json('error') ?: "Erreur Baileys HTTP {$res->status()}");
+
+                return back()->with('warning', "Suppression WhatsApp impossible : {$err}");
+            }
+
+            $revokedIds = (array) $res->json('revoked_ids', []);
+            $revokedCount = (int) $res->json('revoked', 0);
+            $failedCount = (int) $res->json('failed', 0);
+
+            if (!empty($revokedIds)) {
+                WhatsappChatMessage::whereIn('wa_message_id', $revokedIds)
+                    ->update(['body' => '[Supprimé pour tout le monde]']);
+            }
+
+            return back()->with(
+                'success',
+                "{$revokedCount} message(s) supprimé(s) pour tout le monde sur WhatsApp"
+                . ($failedCount > 0 ? " ({$failedCount} échec(s))." : '.')
+            );
+        } catch (Throwable $e) {
+            return back()->with('warning', 'Passerelle WhatsApp inaccessible : ' . $e->getMessage());
+        }
     }
 
     private function loadThreads(string $search = '')

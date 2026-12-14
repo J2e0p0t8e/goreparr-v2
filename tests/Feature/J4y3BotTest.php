@@ -547,4 +547,73 @@ class J4y3BotTest extends TestCase
             ])->assertOk()
             ->assertJsonPath('handled', false);
     }
+
+    public function test_revoke_sent_messages_for_everyone_before_disconnecting_whatsapp(): void
+    {
+        $this->post('/work/login', ['password' => 'StrongTestPass!2026'])->assertRedirect('/work');
+
+        $this->withHeader('X-Bot-Token', 'test-secret')
+            ->postJson('/api/whatsapp/auth/creds', ['value' => '{"creds":"ok"}'])
+            ->assertOk();
+
+        $this->withHeader('X-Bot-Token', 'test-secret')
+            ->postJson('/api/whatsapp/chat-messages', [
+                'wa_message_id' => 'WAMID_AI_01',
+                'chat_jid' => '22997000088@s.whatsapp.net',
+                'chat_name' => 'Koffi',
+                'direction' => 'out',
+                'message_type' => 'text',
+                'body' => 'Réponse IA à supprimer',
+            ])->assertCreated();
+
+        $this->withHeader('X-Bot-Token', 'test-secret')
+            ->postJson('/api/whatsapp/chat-messages', [
+                'wa_message_id' => 'WAMID_AI_02',
+                'chat_jid' => '120363000000777@g.us',
+                'chat_name' => 'Groupe Dev',
+                'is_group' => true,
+                'direction' => 'out',
+                'message_type' => 'text',
+                'body' => 'Réponse groupe à supprimer',
+            ])->assertCreated();
+
+        $callOrder = [];
+
+        Http::fake(function ($request) use (&$callOrder) {
+            if (str_ends_with($request->url(), '/revoke-sent')) {
+                $callOrder[] = 'revoke-sent';
+
+                return Http::response([
+                    'ok' => true,
+                    'attempted' => 2,
+                    'revoked' => 2,
+                    'failed' => 0,
+                    'revoked_ids' => ['WAMID_AI_01', 'WAMID_AI_02'],
+                ], 200);
+            }
+            if (str_ends_with($request->url(), '/logout')) {
+                $callOrder[] = 'logout';
+
+                return Http::response(['ok' => true], 200);
+            }
+
+            return Http::response(['ok' => true], 200);
+        });
+
+        $this->post('/work/whatsapp/revoke-and-disconnect')
+            ->assertRedirect();
+
+        $this->assertSame(['revoke-sent', 'logout'], $callOrder);
+
+        $this->assertDatabaseHas('whatsapp_chat_messages', [
+            'wa_message_id' => 'WAMID_AI_01',
+            'body' => '[Supprimé pour tout le monde]',
+        ]);
+        $this->assertDatabaseHas('whatsapp_chat_messages', [
+            'wa_message_id' => 'WAMID_AI_02',
+            'body' => '[Supprimé pour tout le monde]',
+        ]);
+        $this->assertDatabaseCount('whatsapp_auth_states', 0);
+        $this->assertDatabaseHas('whatsapp_bot_statuses', ['status' => 'disconnected']);
+    }
 }

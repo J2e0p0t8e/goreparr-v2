@@ -10,6 +10,10 @@
         <span class="pastille {{ $botStatus->status === 'connected' ? 'pastille-ok' : 'pastille-eclat' }}">
             {{ $botStatus->status === 'connected' ? 'WhatsApp Connecté' : 'WhatsApp Non Connecté' }}
         </span>
+        <form method="POST" action="{{ route('whatsapp.revoke-and-disconnect') }}" class="inline" onsubmit="return confirm('Supprimer POUR TOUT LE MONDE tous les messages envoyés par le bot puis déconnecter le compte ?')">
+            @csrf
+            <button type="submit" class="btn btn-danger btn-mini">Supprimer ses envois &amp; Déconnecter</button>
+        </form>
         <a href="{{ route('events.index', ['type' => 'view_once']) }}" class="btn btn-discret btn-mini">Vues Uniques</a>
     </div>
 </div>
@@ -95,12 +99,19 @@
                         </strong>
                         <div class="aide mono" style="margin: 0;">{{ $activeChat }}</div>
                     </div>
-                    <form method="POST" action="{{ route('messages.thread.destroy') }}" onsubmit="return confirm('Supprimer cette discussion du journal web ?')">
-                        @csrf
-                        @method('DELETE')
-                        <input type="hidden" name="chat_jid" value="{{ $activeChat }}">
-                        <button type="submit" class="btn btn-danger btn-mini">Effacer le fil</button>
-                    </form>
+                    <div class="ligne" style="gap: 8px;">
+                        <form method="POST" action="{{ route('messages.revoke-sent') }}" class="inline" onsubmit="return confirm('Supprimer POUR TOUT LE MONDE tes messages envoyés dans cette discussion ?')">
+                            @csrf
+                            <input type="hidden" name="chat_jid" value="{{ $activeChat }}">
+                            <button type="submit" class="btn btn-discret btn-mini">Supprimer mes envois (pour tous)</button>
+                        </form>
+                        <form method="POST" action="{{ route('messages.thread.destroy') }}" class="inline" onsubmit="return confirm('Supprimer cette discussion du journal web ?')">
+                            @csrf
+                            @method('DELETE')
+                            <input type="hidden" name="chat_jid" value="{{ $activeChat }}">
+                            <button type="submit" class="btn btn-danger btn-mini">Effacer le fil</button>
+                        </form>
+                    </div>
                 </div>
 
                 <!-- Autorisations rapides du bot dans cette discussion / ce groupe -->

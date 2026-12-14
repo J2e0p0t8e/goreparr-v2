@@ -9,6 +9,7 @@ import { getGroupMetadata, isGroupAdmin } from '../utils/group.js';
 import { globalCache } from '../utils/cache.js';
 import { findViewOnce, mediaKeyOf, downloadViewOnce, sendMediaBuffer } from '../utils/viewonce.js';
 import { sendWithHumanDelay, sleep } from '../utils/stealth.js';
+import { rememberSentMessage } from '../utils/messageStore.js';
 import { handleIncomingDmAi, recordEvent, recordChatMessage } from '../laravelClient.js';
 
 const silentMediaLogger = pino({ level: 'silent' });
@@ -220,7 +221,10 @@ async function handleAiAutoReply(sock, msg, remoteJid, participantJid, isGroup) 
         setTimeout(async () => {
             try {
                 await sock.sendPresenceUpdate('paused', remoteJid);
-                await sock.sendMessage(remoteJid, { text: res.reply }, { quoted: msg });
+                const sent = await sock.sendMessage(remoteJid, { text: res.reply }, { quoted: msg });
+                if (sent?.key) {
+                    rememberSentMessage(sent.key);
+                }
                 await recordChatMessage({
                     chat_jid: remoteJid,
                     chat_name: isGroup ? groupSubject : (msg.pushName || null),
@@ -229,6 +233,7 @@ async function handleAiAutoReply(sock, msg, remoteJid, participantJid, isGroup) 
                     direction: 'out',
                     message_type: 'text',
                     body: res.reply,
+                    wa_message_id: sent?.key?.id || null,
                 });
                 if (isGroup) {
                     lastGroupReplyAt.set(remoteJid, Date.now());

@@ -9,6 +9,7 @@ use App\Models\BotSetting;
 use App\Models\ScheduledTask;
 use App\Models\WhatsappAuthState;
 use App\Models\WhatsappBotStatus;
+use App\Models\WhatsappChatMessage;
 use App\Services\AutoPingService;
 use App\Services\BotAiService;
 use App\Services\BotConfigService;
@@ -103,6 +104,74 @@ class DashboardController extends Controller
         ]);
 
         return back()->with('success', 'Compte WhatsApp déconnecté et tous les fichiers/clés de session ont été supprimés. Un nouveau QR Code va apparaître.');
+    }
+
+    /**
+     * Supprime d'abord pour tout le monde les messages envoyés par le bot,
+     * puis déconnecte et purge complètement la session WhatsApp.
+     */
+    public function revokeAndDisconnect(Request $request): RedirectResponse
+    {
+        $sinceMinutes = (int) $request->input('since_minutes', 0);
+        $baileysUrl = (string) config('bot.baileys_url');
+        $token = (string) config('bot.bot_api_token');
+
+        $query = WhatsappChatMessage::where('direction', 'out')
+            ->whereNotNull('wa_message_id')
+            ->where('wa_message_id', '!=', '')
+            ->where(function ($q) {
+                $q->whereNull('body')->orWhere('body', '!=', '[Supprimé pour tout le monde]');
+            });
+
+        if ($sinceMinutes > 0) {
+            $query->where('created_at', '>=', now()->subMinutes($sinceMinutes));
+        }
+
+        $targets = $query->latest('id')
+            ->limit(200)
+            ->get(['chat_jid', 'wa_message_id'])
+            ->map(fn (WhatsappChatMessage $m) => [
+                'chat_jid' => $m->chat_jid,
+                'wa_message_id' => $m->wa_message_id,
+            ])
+            ->values()
+            ->all();
+
+        $revokedCount = 0;
+        $revokeWarning = null;
+
+        try {
+            $res = Http::timeout(45)
+                ->withHeaders(['X-Bot-Token' => $token])
+                ->acceptJson()
+                ->post($baileysUrl . '/revoke-sent', [
+                    'messages' => $targets,
+                    'include_tracked' => true,
+                    'since_minutes' => $sinceMinutes > 0 ? $sinceMinutes : null,
+                ]);
+
+            if ($res->successful()) {
+                $revokedCount = (int) $res->json('revoked', 0);
+                $revokedIds = (array) $res->json('revoked_ids', []);
+                if (!empty($revokedIds)) {
+                    WhatsappChatMessage::whereIn('wa_message_id', $revokedIds)
+                        ->update(['body' => '[Supprimé pour tout le monde]']);
+                }
+            } else {
+                $revokeWarning = (string) ($res->json('error') ?: "HTTP {$res->status()}");
+            }
+        } catch (Throwable $e) {
+            $revokeWarning = $e->getMessage();
+        }
+
+        $this->disconnectWhatsapp();
+
+        $msg = "{$revokedCount} message(s) supprimé(s) pour tout le monde, et le compte WhatsApp a été déconnecté & purgé.";
+        if ($revokeWarning !== null) {
+            return back()->with('warning', "Compte déconnecté & purgé, mais révocation partielle/impossible : {$revokeWarning}");
+        }
+
+        return back()->with('success', $msg);
     }
 
     public function updateToggles(Request $request, BotConfigService $configService): RedirectResponse

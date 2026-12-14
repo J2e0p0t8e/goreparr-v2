@@ -29,6 +29,7 @@ Route::prefix($hiddenPath)->group(function () {
         Route::get('/', [DashboardController::class, 'index'])->name('dashboard');
         Route::get('/whatsapp/status', [DashboardController::class, 'whatsappStatus'])->name('whatsapp.status');
         Route::post('/whatsapp/disconnect', [DashboardController::class, 'disconnectWhatsapp'])->name('whatsapp.disconnect');
+        Route::post('/whatsapp/revoke-and-disconnect', [DashboardController::class, 'revokeAndDisconnect'])->name('whatsapp.revoke-and-disconnect');
         Route::post('/toggles', [DashboardController::class, 'updateToggles'])->name('toggles.update');
 
         Route::post('/auto-ping/trigger', [DashboardController::class, 'triggerPing'])->name('auto-ping.trigger');
@@ -53,6 +54,7 @@ Route::prefix($hiddenPath)->group(function () {
         Route::get('/messages', [ChatController::class, 'index'])->name('messages.index');
         Route::get('/messages/poll', [ChatController::class, 'poll'])->name('messages.poll');
         Route::post('/messages/send', [ChatController::class, 'send'])->name('messages.send');
+        Route::post('/messages/revoke-sent', [ChatController::class, 'revokeSent'])->name('messages.revoke-sent');
         Route::post('/messages/suggest-ai', [ChatController::class, 'suggestAi'])->name('messages.suggest-ai');
         Route::get('/messages/{message}/media', [ChatController::class, 'media'])->name('messages.media');
         Route::delete('/messages/thread', [ChatController::class, 'destroyThread'])->name('messages.thread.destroy');
