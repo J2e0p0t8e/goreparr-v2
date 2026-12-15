@@ -197,6 +197,12 @@ class BotAiService
             ->all();
 
         $systemPrompt = $this->buildSystemPrompt($personality);
+        if ($mode === 'commercial' || $this->shouldInjectBusinessCatalog($mode, $cleanMessage)) {
+            $catalogPrompt = app(BusinessShowcaseService::class)->buildAiCatalogPrompt();
+            if ($catalogPrompt !== '') {
+                $systemPrompt .= $catalogPrompt;
+            }
+        }
         if ($isGroup) {
             $groupSubject = trim((string) ($context['group_subject'] ?? 'Groupe WhatsApp'));
             $isMentioned = (bool) ($context['is_mentioned'] ?? false);
@@ -503,6 +509,18 @@ class BotAiService
             'model' => $attemptedModel,
             'error' => $lastError,
         ];
+    }
+
+    private function shouldInjectBusinessCatalog(string $mode, string $message): bool
+    {
+        if ($mode === 'romantic' || !$this->configService->getBool('business_ai_pitch_enabled', true)) {
+            return false;
+        }
+
+        return (bool) preg_match(
+            '/\b(service|services|offre|offres|tarif|tarifs|prix|devis|commander|rdv|appel|portfolio|comp[eé]tence|bot\s+whatsapp|site\s+web|application|design|automatisation|freelance|prestation)\b/iu',
+            $message
+        );
     }
 
     private function maskKey(string $key): ?string

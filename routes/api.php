@@ -37,5 +37,8 @@ Route::middleware('bot.token')->group(function () {
         Route::patch('/tasks/{task}', [BotApiController::class, 'updateTask'])->name('api.bot.tasks.update');
         Route::delete('/tasks/{task}', [BotApiController::class, 'deleteTask'])->name('api.bot.tasks.destroy');
         Route::delete('/tasks', [BotApiController::class, 'resetTasks'])->name('api.bot.tasks.reset');
+
+        Route::get('/offers', [BotApiController::class, 'listOffers'])->name('api.bot.offers.index');
+        Route::post('/orders', [BotApiController::class, 'createOrder'])->name('api.bot.orders.store');
     });
 });

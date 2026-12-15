@@ -9,6 +9,7 @@ use App\Models\ScheduledTask;
 use App\Models\WhatsappConversationMessage;
 use App\Services\BotAiService;
 use App\Services\BotConfigService;
+use App\Services\BusinessShowcaseService;
 use App\Services\CloudinaryService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -252,6 +253,62 @@ class BotApiController extends Controller
         $count = ScheduledTask::where('status', 'pending')->update(['status' => 'cancelled']);
 
         return response()->json(['ok' => true, 'cancelled' => $count]);
+    }
+
+    public function listOffers(BusinessShowcaseService $showcase): JsonResponse
+    {
+        $offers = $showcase->activeOffers()->map(fn ($o) => [
+            'id' => $o->id,
+            'slug' => $o->slug,
+            'title' => $o->title,
+            'category' => $o->category,
+            'price_fcfa' => $o->price_fcfa,
+            'price_label' => $o->formattedPrice(),
+            'delivery_days' => $o->delivery_days,
+            'tagline' => $o->tagline,
+            'deliverables' => $o->deliverables ?? [],
+            'cta_type' => $o->cta_type,
+        ])->values();
+
+        return response()->json([
+            'ok' => true,
+            'profile' => $showcase->profile(),
+            'offers' => $offers,
+        ]);
+    }
+
+    public function createOrder(Request $request, BusinessShowcaseService $showcase): JsonResponse
+    {
+        $validated = $request->validate([
+            'order_type' => ['nullable', 'string', 'in:quote,booking'],
+            'service_offer_id' => ['nullable', 'integer'],
+            'service_slug' => ['nullable', 'string', 'max:120'],
+            'client_name' => ['nullable', 'string', 'max:120'],
+            'client_phone' => ['required', 'string', 'max:60'],
+            'chat_jid' => ['nullable', 'string', 'max:160'],
+            'brief' => ['required', 'string', 'max:4000'],
+            'preferred_slot' => ['nullable', 'string', 'max:140'],
+        ]);
+
+        $order = $showcase->createOrder([
+            ...$validated,
+            'order_type' => $validated['order_type'] ?? 'quote',
+            'client_name' => $validated['client_name'] ?: ('+' . preg_replace('/\D+/', '', $validated['client_phone'])),
+            'source' => 'whatsapp',
+        ]);
+
+        return response()->json([
+            'ok' => true,
+            'order' => [
+                'id' => $order->id,
+                'reference' => $order->reference,
+                'order_type' => $order->order_type,
+                'offer_title' => $order->offer?->title,
+                'quoted_amount_fcfa' => $order->quoted_amount_fcfa,
+                'status' => $order->status,
+            ],
+            'profile' => $showcase->profile(),
+        ], 201);
     }
 
     private function guessExtension(?string $mime, ?string $mediaType): string

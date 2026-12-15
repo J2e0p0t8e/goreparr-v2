@@ -73,5 +73,7 @@ class J4y3BotSeeder extends Seeder
                 ['setting_value' => $value]
             );
         }
+
+        $this->call(BusinessShowcaseSeeder::class);
     }
 }

@@ -135,3 +135,14 @@ export async function cancelTask(taskId) {
 export async function resetTasks() {
     return request('/api/bot/tasks', { method: 'DELETE' });
 }
+
+export async function listOffers() {
+    return request('/api/bot/offers');
+}
+
+export async function createServiceOrder(payload) {
+    return request('/api/bot/orders', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+    });
+}

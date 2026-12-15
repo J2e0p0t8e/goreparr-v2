@@ -679,4 +679,100 @@ class J4y3BotTest extends TestCase
             ->assertJsonPath('model', 'nvidia/nemotron-3.5-lightning-30b-a3b')
             ->assertJsonPath('reply', 'Tranquille et toi ?');
     }
+
+    public function test_business_showcase_offers_whatsapp_orders_and_revenue_dashboard(): void
+    {
+        // Root remains 404 inaccessible while /offres exposes skills showcase
+        $this->get('/')->assertStatus(404);
+        $this->get('/offres')
+            ->assertOk()
+            ->assertSee('Bot WhatsApp Sur Mesure')
+            ->assertSee('75 000 FCFA')
+            ->assertDontSee('/work');
+
+        Http::fake([
+            '127.0.0.1:3001/send' => Http::response(['ok' => true], 200),
+            'integrate.api.nvidia.com/v1/chat/completions' => Http::response([
+                'choices' => [['message' => ['content' => 'Un bot WhatsApp démarre à 75 000 FCFA !']]],
+            ], 200),
+        ]);
+
+        // Public web quote submission
+        $offer = \App\Models\ServiceOffer::where('slug', 'bot-whatsapp')->firstOrFail();
+        $this->post('/offres/commander', [
+            'order_type' => 'quote',
+            'service_offer_id' => $offer->id,
+            'client_name' => 'Gildas K.',
+            'client_phone' => '2290197000011',
+            'brief' => 'Je veux un bot WhatsApp pour automatiser mes ventes.',
+        ])->assertRedirect();
+
+        $webOrder = \App\Models\ServiceOrder::where('client_name', 'Gildas K.')->first();
+        $this->assertNotNull($webOrder);
+        $this->assertSame('web', $webOrder->source);
+        $this->assertSame(75000, $webOrder->quoted_amount_fcfa);
+
+        // WhatsApp Bot API: list offers & create booking (!rdv)
+        $this->withHeader('X-Bot-Token', 'test-secret')
+            ->getJson('/api/bot/offers')
+            ->assertOk()
+            ->assertJsonFragment(['slug' => 'bot-whatsapp']);
+
+        $waRes = $this->withHeader('X-Bot-Token', 'test-secret')
+            ->postJson('/api/bot/orders', [
+                'order_type' => 'booking',
+                'service_slug' => 'appel-audit',
+                'client_name' => 'Koffi',
+                'client_phone' => '2290196000022',
+                'chat_jid' => '2290196000022@s.whatsapp.net',
+                'preferred_slot' => 'Demain 15h',
+                'brief' => 'Audit architecture SaaS + bot',
+            ])->assertCreated()
+            ->assertJsonPath('ok', true);
+
+        $waOrderId = (int) $waRes->json('order.id');
+
+        // Back-office /work/business: create offer & mark order paid
+        $this->post('/work/login', ['password' => 'StrongTestPass!2026'])->assertRedirect('/work');
+        $this->get('/work/business')
+            ->assertOk()
+            ->assertSee('Gildas K.')
+            ->assertSee('Koffi');
+
+        $this->post('/work/business/offers', [
+            'title' => 'Pack E-commerce Complet',
+            'slug' => 'pack-ecommerce',
+            'category' => 'Développement Web',
+            'price_fcfa' => 150000,
+            'price_label' => '150 000 FCFA',
+            'delivery_days' => '10 jours',
+            'cta_type' => 'order',
+            'is_active' => 1,
+        ])->assertRedirect();
+
+        $this->assertDatabaseHas('service_offers', ['slug' => 'pack-ecommerce', 'price_fcfa' => 150000]);
+
+        $this->put("/work/business/orders/{$waOrderId}", [
+            'status' => 'paid',
+            'quoted_amount_fcfa' => 10000,
+            'paid_amount_fcfa' => 10000,
+            'payment_method' => 'mtn_momo',
+            'owner_notes' => 'Payé via MTN',
+        ])->assertRedirect();
+
+        $this->assertDatabaseHas('service_orders', [
+            'id' => $waOrderId,
+            'status' => 'paid',
+            'paid_amount_fcfa' => 10000,
+        ]);
+
+        // Commercial AI personality / pitch prompt works cleanly
+        $this->withHeader('X-Bot-Token', 'test-secret')
+            ->postJson('/api/bot/ai-ask', [
+                'from' => '2290196000022',
+                'question' => 'Combien coûte un bot WhatsApp ?',
+                'mode' => 'commercial',
+            ])->assertOk()
+            ->assertJsonPath('mode', 'commercial');
+    }
 }

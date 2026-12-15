@@ -57,6 +57,7 @@
             </a>
             <a href="{{ route('events.index') }}" aria-current="{{ request()->routeIs('events.*') ? 'page' : 'false' }}">Vues Uniques &amp; Logs</a>
             <a href="{{ route('personalities.index') }}" aria-current="{{ request()->routeIs('personalities.*') ? 'page' : 'false' }}">Modèles, Auth &amp; IA</a>
+            <a href="{{ route('business.index') }}" aria-current="{{ request()->routeIs('business.*') ? 'page' : 'false' }}">Offres &amp; Revenus</a>
             <div class="sep"></div>
             <a href="{{ route('scheduler.index') }}" aria-current="{{ request()->routeIs('scheduler.*') ? 'page' : 'false' }}">Planificateur</a>
         </nav>

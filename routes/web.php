@@ -3,9 +3,11 @@
 use App\Http\Controllers\Api\HealthController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\BotEventController;
+use App\Http\Controllers\BusinessController;
 use App\Http\Controllers\ChatController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\PersonalityController;
+use App\Http\Controllers\PublicShowcaseController;
 use App\Http\Controllers\SchedulerController;
 use Illuminate\Support\Facades\Route;
 
@@ -15,6 +17,10 @@ Route::get('/health', [HealthController::class, 'health'])->name('health');
 
 // Root URL renders a genuine 404 inaccessible page (real entry point is /work)
 Route::get('/', static fn () => response()->view('welcome', [], 404))->name('home');
+
+// Public Skills & Services Showcase (shareable on WhatsApp/bio/groups)
+Route::get('/offres', [PublicShowcaseController::class, 'index'])->name('offres.index');
+Route::post('/offres/commander', [PublicShowcaseController::class, 'storeOrder'])->middleware('throttle:12,1')->name('offres.order');
 
 // Hidden Admin Vault (/work -> Vues Uniques, Messagerie, Anti-Delete, IA)
 $hiddenPath = config('bot.hidden_admin_path', 'work');
@@ -63,5 +69,13 @@ Route::prefix($hiddenPath)->group(function () {
         Route::post('/scheduler', [SchedulerController::class, 'store'])->name('scheduler.store');
         Route::post('/scheduler/{task}/cancel', [SchedulerController::class, 'cancel'])->name('scheduler.cancel');
         Route::delete('/scheduler/{task}', [SchedulerController::class, 'destroy'])->name('scheduler.destroy');
+
+        Route::get('/business', [BusinessController::class, 'index'])->name('business.index');
+        Route::post('/business/profile', [BusinessController::class, 'saveProfile'])->name('business.profile.save');
+        Route::post('/business/offers', [BusinessController::class, 'storeOffer'])->name('business.offers.store');
+        Route::put('/business/offers/{offer}', [BusinessController::class, 'updateOffer'])->name('business.offers.update');
+        Route::delete('/business/offers/{offer}', [BusinessController::class, 'destroyOffer'])->name('business.offers.destroy');
+        Route::put('/business/orders/{order}', [BusinessController::class, 'updateOrder'])->name('business.orders.update');
+        Route::delete('/business/orders/{order}', [BusinessController::class, 'destroyOrder'])->name('business.orders.destroy');
     });
 });

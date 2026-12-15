@@ -468,7 +468,7 @@ async function dispatchCommand({ sock, msg, commandHandler, remoteJid, sender, i
         return;
     }
 
-    if (!isGroup && !isUserAuthorized(sock, sender, msg)) {
+    if (!isGroup && !command.publicInDm && !isUserAuthorized(sock, sender, msg)) {
         log.warn(`Commande '${commandName}' ignorée en DM (non autorisé: ${sender.split('@')[0]})`);
         return;
     }
